@@ -17,29 +17,43 @@
 
 ## 快速开始
 
+**Windows 最简单：双击 `start.bat`。** 它会自动找一个装好依赖的 Python（优先系统 Python 3.11/3.12/3.13），不用你管 PATH 里是哪一个。启动后桌面窗口会自动弹出。
+
+命令行方式：
+
 ```bash
-# 安装依赖
-pip install -r requirements.txt
+# 安装依赖（用哪个 python 启动，就用哪个 python 装）
+python -m pip install -r requirements.txt
 
 # 启动桌面应用
 python -m ftp_studio.main
 
-# 或指定用浏览器打开
+# 或指定用浏览器打开（调试时方便）
 python -m ftp_studio.main --browser
 
 # 启动时不自动开启 FTP 服务
 python -m ftp_studio.main --no-server
 ```
 
-Windows 用户可直接双击 `start.bat`。
+首次运行会自动创建 `admin / admin123` 账号并生成 `config.json`。**启动后第一件事：到「账号」改密码，到「共享目录」添加目录并授权账号。**
 
-首次运行会自动创建 `admin / admin123` 账号并生成 `config.json`。**启动后第一件事：到「用户与目录」修改密码并添加共享目录。**
-
-重置密码：
+重置密码（先停掉正在运行的应用）：
 
 ```bash
 python -m ftp_studio.main --reset-password admin
 ```
+
+## 怎么改配置 / 改端口
+
+**推荐：在应用里改。** 左侧「设置」页改端口等参数 → 点「保存设置」→ 服务会自动重启到新端口，立即生效。如果端口被占用，会直接报错并自动保持原端口，不会把服务搞停。
+
+**也可以直接改 `config.json`**（路径显示在「设置」页顶部）。应用每 1 秒检测一次文件变化，外部修改会自动重载并重启服务。急的话点设置页的「↻ 从文件重新加载」。
+
+注意事项：
+- 改的是 **`server.port`**，不是管理界面自己的端口（8765，自动分配，不用管）。
+- 默认 FTP 端口 2121。要用 21 需要管理员权限，且容易被系统服务占用。
+- 端口冲突时不要反复点保存——先确认新端口没被别的程序占用（`netstat -ano | findstr :端口`）。
+- 应用运行期间不要手动编辑 `config.json` 的同时又在 UI 里点保存，两边会互相覆盖；统一用一边即可。
 
 ## 配置
 

@@ -466,8 +466,20 @@ $('chooseDir').addEventListener('click', () => {
 });
 
 /* ---------- 设置 ---------- */
+$('reloadCfgBtn').addEventListener('click', async () => {
+  try {
+    const r = await post('/api/config/reload');
+    toast(r.changed ? '已从文件重新加载并生效' : '文件没有变化', 'ok');
+    await loadSettings();
+    await loadStatus();
+    await loadShares();
+    await loadUsers();
+  } catch (e) { toast(e.message, 'err'); }
+});
 async function loadSettings() {
   try {
+    const status = await api('/api/status').catch(() => ({}));
+    if (status.config_path) $('cfgPathFull').textContent = status.config_path;
     settings = await api('/api/settings');
     _settings = settings;
     const s = settings.server;
@@ -504,7 +516,14 @@ $('saveSettings').addEventListener('click', async () => {
   try {
     await put('/api/settings', payload);
     applyTheme(payload.ui.theme);
-    toast('设置已保存并生效', 'ok');
+    const st = await api('/api/status');
+    const ok = st.running;
+    toast(
+      ok
+        ? `已保存，服务已重启到端口 ${payload.server.port}`
+        : '已保存（服务当前未运行，启动时将使用新端口）',
+      'ok'
+    );
     await loadSettings(); await loadStatus();
   } catch (e) { toast(e.message, 'err'); }
 });

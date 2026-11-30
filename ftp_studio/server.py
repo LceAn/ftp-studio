@@ -360,9 +360,27 @@ class FTPManager:
         self.bus.publish("server", state="stopped", message="FTP 服务已停止")
         self.stats["started_at"] = None
 
-    def restart(self) -> None:
+    def restart(self, fallback: tuple[str, int] | None = None) -> None:
+        """重启服务。新配置起不来时自动回退到旧端口，避免服务彻底停摆。
+
+        fallback: (host, port)，由调用方在改配置前记下旧值传入。
+        """
+        was_running = self.running
         self.stop()
-        self.start()
+        try:
+            self.start()
+        except Exception:
+            if was_running and fallback:
+                try:
+                    self.cfg.server.host, self.cfg.server.port = fallback
+                    self.start()
+                    self.bus.publish(
+                        "error",
+                        message=f"新配置无法启动，已回退到 {fallback[0]}:{fallback[1]}",
+                    )
+                except Exception as exc:
+                    self.bus.publish("error", message=f"回退也失败: {exc}")
+            raise
 
     # --- 事件钩子 ---
     def on_connect(self, handler: Any) -> None:
