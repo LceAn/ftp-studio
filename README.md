@@ -9,7 +9,7 @@
 - **现代界面** — 深色/浅色主题，实时仪表盘，不再是 90 年代的 tkinter 控件
 - **实时传输进度** — 上传/下载进度条，实时速度与百分比，80ms 采样通过 SSE 推送
 - **实时活动** — 连接、登录、传输、安全事件通过 SSE 推送到界面
-- **多用户与权限** — 每用户独立目录映射、完整 8 位权限控制（`elradfmw`）
+- **以目录为主体的权限模型** — 每个共享目录独立授权多个账号、各自权限（`elradfmw`）；一个账号也能访问多个目录
 - **连接管理** — 活动连接列表、失败登录自动封禁、被动端口段配置
 - **安全默认** — 主动模式默认关闭，密码 PBKDF2 加盐存储，内网/回环豁免封禁
 - **配置可视化** — 在线编辑热重载、配置备份与恢复
@@ -63,22 +63,29 @@ python -m ftp_studio.main --reset-password admin
   },
   "ui": { "theme": "dark", "language": "zh-CN", "auto_start": true, "minimize_to_tray": true },
   "users": [
+    { "id": "...", "username": "admin", "password_hash": "...", "salt": "...", "disabled": false }
+  ],
+  "shares": [
     {
       "id": "...",
-      "username": "admin",
-      "password_hash": "...",
-      "salt": "...",
-      "directories": ["D:\\share"],
-      "permissions": "elradfmw",
-      "disabled": false
+      "name": "研发文档",
+      "path": "D:\\share",
+      "enabled": true,
+      "description": "",
+      "grants": [
+        { "user_id": "...", "permissions": "elradfmw" },
+        { "user_id": "...", "permissions": "elr" }
+      ]
     }
   ]
 }
 ```
 
-权限位：`e` 进入目录 / `l` 列目录 / `r` 下载 / `a` 追加 / `d` 删除 / `f` 重命名 / `m` 建目录 / `w` 上传。
+**权限模型**：目录是主体。一个目录可授权多个账号、各自独立权限；一个账号也可访问多个目录。权限位：`e` 进入 / `l` 列目录 / `r` 下载 / `a` 追加 / `d` 删除 / `f` 重命名 / `m` 建目录 / `w` 上传。`elr` = 只读，`elradfmw` = 读写。
 
-多目录映射：一个用户的多个目录会生成 `username`、`username_2`、`username_3` … 等 FTP 账号，用同一个密码登录，分别落到不同根目录。
+**登录映射**：一个账号访问多个目录时，自动生成 `username`、`username_2`、`username_3` … 等 FTP 登录名，用同一个密码，分别落到对应目录。界面「登录映射」页可以看到完整对照表。
+
+旧版配置（`version: 1`，权限挂在用户上）会在首次加载时自动迁移到目录主体模型，按路径去重合并授权。
 
 ## 端口说明
 

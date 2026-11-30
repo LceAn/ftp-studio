@@ -14,7 +14,16 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .config import AppConfig, CONFIG_PATH, User, hash_password, new_user_id
+from .config import (
+    AppConfig,
+    CONFIG_PATH,
+    Grant,
+    Share,
+    User,
+    hash_password,
+    new_user_id,
+    normalize_permissions,
+)
 from .server import EventBus, FTPManager
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -23,10 +32,21 @@ WEB_DIR = Path(__file__).parent / "web"
 class UserInput(BaseModel):
     username: str
     password: str | None = None
-    directories: list[str] = []
-    permissions: str = "elradfmw"
     disabled: bool = False
     description: str = ""
+
+
+class GrantInput(BaseModel):
+    user_id: str
+    permissions: str = "elradfmw"
+
+
+class ShareInput(BaseModel):
+    name: str
+    path: str
+    enabled: bool = True
+    description: str = ""
+    grants: list[GrantInput] = []
 
 
 class SettingsInput(BaseModel):
@@ -118,14 +138,31 @@ def create_app(cfg: AppConfig, manager: FTPManager, bus: EventBus) -> FastAPI:
     def event_history(limit: int = 100) -> list[dict[str, Any]]:
         return bus.history(limit)
 
-    # --- 用户管理 ---
+    # --- FTP 账号映射（只读）---
+    @app.get("/api/accounts")
+    def list_accounts() -> list[dict[str, Any]]:
+        """展示最终 FTP 登录名 → 目录 → 权限的映射。"""
+        return [
+            {k: v for k, v in a.items() if k != "password_hash"}
+            for a in cfg.ftp_accounts()
+        ]
+
+    # --- 用户管理（只管身份）---
+    def _user_view(u: User) -> dict[str, Any]:
+        shares = [
+            {"id": s.id, "name": s.name}
+            for s in cfg.shares
+            if any(g.user_id == u.id for g in s.grants)
+        ]
+        return {
+            **{k: v for k, v in u.model_dump().items() if k not in ("password_hash", "salt")},
+            "has_password": bool(u.password_hash),
+            "shares": shares,
+        }
+
     @app.get("/api/users")
     def list_users() -> list[dict[str, Any]]:
-        return [
-            {k: v for k, v in u.model_dump().items() if k not in ("password_hash", "salt")}
-            | {"has_password": bool(u.password_hash)}
-            for u in cfg.users
-        ]
+        return [_user_view(u) for u in cfg.users]
 
     @app.post("/api/users")
     def create_user(body: UserInput) -> dict[str, Any]:
@@ -139,26 +176,21 @@ def create_app(cfg: AppConfig, manager: FTPManager, bus: EventBus) -> FastAPI:
             username=body.username,
             password_hash=digest,
             salt=salt,
-            directories=body.directories,
-            permissions=body.permissions,
             disabled=body.disabled,
             description=body.description,
         )
         cfg.users.append(user)
         save()
-        apply_if_running()
         return {"ok": True, "id": user.id}
 
     @app.put("/api/users/{user_id}")
     def update_user(user_id: str, body: UserInput) -> dict[str, Any]:
-        user = next((u for u in cfg.users if u.id == user_id), None)
+        user = cfg.user(user_id)
         if not user:
             raise HTTPException(404, "用户不存在")
         if any(u.username == body.username and u.id != user_id for u in cfg.users):
             raise HTTPException(400, "用户名已存在")
         user.username = body.username
-        user.directories = body.directories
-        user.permissions = body.permissions
         user.disabled = body.disabled
         user.description = body.description
         if body.password:
@@ -169,7 +201,85 @@ def create_app(cfg: AppConfig, manager: FTPManager, bus: EventBus) -> FastAPI:
 
     @app.delete("/api/users/{user_id}")
     def delete_user(user_id: str) -> dict[str, Any]:
+        if not cfg.user(user_id):
+            raise HTTPException(404, "用户不存在")
         cfg.users = [u for u in cfg.users if u.id != user_id]
+        # 同时清理所有目录上对该账号的授权
+        for s in cfg.shares:
+            s.grants = [g for g in s.grants if g.user_id != user_id]
+        save()
+        apply_if_running()
+        return {"ok": True}
+
+    # --- 共享目录管理（主体）---
+    @app.get("/api/shares")
+    def list_shares() -> list[dict[str, Any]]:
+        result = []
+        for s in cfg.shares:
+            grants = []
+            for g in s.grants:
+                user = cfg.user(g.user_id)
+                grants.append(
+                    {
+                        "user_id": g.user_id,
+                        "username": user.username if user else "(已删除账号)",
+                        "permissions": g.permissions,
+                    }
+                )
+            exists = os.path.isdir(s.path)
+            result.append({**s.model_dump(), "grants": grants, "path_exists": exists})
+        return result
+
+    @app.post("/api/shares")
+    def create_share(body: ShareInput) -> dict[str, Any]:
+        if not body.path.strip():
+            raise HTTPException(400, "路径不能为空")
+        if not body.name.strip():
+            raise HTTPException(400, "名称不能为空")
+        if not os.path.isdir(body.path):
+            raise HTTPException(400, "目录不存在")
+        share = Share(
+            id=new_user_id(),
+            name=body.name.strip(),
+            path=body.path,
+            enabled=body.enabled,
+            description=body.description,
+            grants=[
+                Grant(user_id=g.user_id, permissions=normalize_permissions(g.permissions))
+                for g in body.grants
+                if cfg.user(g.user_id)
+            ],
+        )
+        cfg.shares.append(share)
+        save()
+        apply_if_running()
+        return {"ok": True, "id": share.id}
+
+    @app.put("/api/shares/{share_id}")
+    def update_share(share_id: str, body: ShareInput) -> dict[str, Any]:
+        share = cfg.share(share_id)
+        if not share:
+            raise HTTPException(404, "共享目录不存在")
+        if not os.path.isdir(body.path):
+            raise HTTPException(400, "目录不存在")
+        share.name = body.name.strip()
+        share.path = body.path
+        share.enabled = body.enabled
+        share.description = body.description
+        share.grants = [
+            Grant(user_id=g.user_id, permissions=normalize_permissions(g.permissions))
+            for g in body.grants
+            if cfg.user(g.user_id)
+        ]
+        save()
+        apply_if_running()
+        return {"ok": True}
+
+    @app.delete("/api/shares/{share_id}")
+    def delete_share(share_id: str) -> dict[str, Any]:
+        if not cfg.share(share_id):
+            raise HTTPException(404, "共享目录不存在")
+        cfg.shares = [s for s in cfg.shares if s.id != share_id]
         save()
         apply_if_running()
         return {"ok": True}

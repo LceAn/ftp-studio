@@ -90,37 +90,34 @@ class StudioAuthorizer(DummyAuthorizer):
         super().__init__()
         self.cfg = cfg
         self.manager = manager
-        self.aliases: dict[str, str] = {}  # 带后缀账号 -> 原始用户 id
-        for user in cfg.users:
-            if user.disabled:
+        self.aliases: dict[str, str] = {}  # ftp 登录名 -> 原始用户 id
+        # 以「目录 × 账号」授权为准展开账号
+        for account in cfg.ftp_accounts():
+            name = account["ftp_username"]
+            if name in self.aliases:
                 continue
-            dirs = [d for d in user.directories if d]
-            if not dirs:
+            try:
+                self.add_user(
+                    name,
+                    account["password_hash"],  # 占位，实际校验走 validate_authentication
+                    account["path"],
+                    perm=account["permissions"],
+                    msg_login=f"Welcome {account['username']}",
+                )
+            except Exception as exc:
+                self.manager.bus.publish(
+                    "error",
+                    message=f"账号 {name} 的目录 {account['path']} 无法加载: {exc}",
+                )
                 continue
-            for idx, directory in enumerate(dirs):
-                name = user.username if idx == 0 else f"{user.username}_{idx + 1}"
-                try:
-                    self.add_user(
-                        name,
-                        user.password_hash,  # 占位，实际校验走 validate_authentication
-                        directory,
-                        perm=user.permissions,
-                        msg_login=f"Welcome {user.username}",
-                    )
-                except Exception as exc:
-                    self.manager.bus.publish(
-                        "error",
-                        message=f"账号 {name} 的目录 {directory} 无法加载: {exc}",
-                    )
-                    continue
-                # 只有 add_user 成功才登记 alias，避免认证通过却拿不到 home 目录
-                self.aliases[name] = user.id
+            # 只有 add_user 成功才登记 alias，避免认证通过却拿不到 home 目录
+            self.aliases[name] = account["user_id"]
 
     def validate_authentication(self, username: str, password: str, handler: Any) -> None:
         uid = self.aliases.get(username)
         if not uid:
             raise AuthenticationFailed("用户不存在")
-        user = next((u for u in self.cfg.users if u.id == uid), None)
+        user = self.cfg.user(uid)
         if not user or user.disabled:
             raise AuthenticationFailed("用户已禁用")
         if not verify_password(password, user):

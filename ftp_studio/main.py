@@ -37,8 +37,6 @@ def ensure_default_user(cfg: AppConfig) -> None:
             username="admin",
             password_hash=digest,
             salt=salt,
-            directories=[],
-            permissions="elradfmw",
             description="默认管理员账号，请尽快修改密码",
         )
     )

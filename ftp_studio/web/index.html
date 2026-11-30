@@ -17,7 +17,9 @@
     <nav class="nav">
       <button class="nav-item active" data-view="dashboard"><span class="ico">◫</span>概览</button>
       <button class="nav-item" data-view="connections"><span class="ico">⇄</span>连接<span class="badge" id="navConn">0</span></button>
-      <button class="nav-item" data-view="users"><span class="ico">♙</span>用户与目录</button>
+      <button class="nav-item" data-view="shares"><span class="ico">▤</span>共享目录</button>
+      <button class="nav-item" data-view="users"><span class="ico">♙</span>账号</button>
+      <button class="nav-item" data-view="accounts"><span class="ico">⇥</span>登录映射</button>
       <button class="nav-item" data-view="logs"><span class="ico">≡</span>日志</button>
       <button class="nav-item" data-view="settings"><span class="ico">⚙</span>设置</button>
     </nav>
@@ -92,11 +94,26 @@
         </div>
       </section>
 
-      <!-- 用户 -->
+      <!-- 共享目录（主体）-->
+      <section class="view" id="view-shares">
+        <div class="hint-bar">以目录为主体：添加目录后，在其中分配可访问的账号与权限。同一账号可访问多个目录，权限各自独立。</div>
+        <div class="share-grid" id="shareGrid"></div>
+      </section>
+
+      <!-- 账号 -->
       <section class="view" id="view-users">
         <div class="card">
-          <div class="card-head"><h3>用户账号</h3><button class="btn-primary" id="addUserBtn">+ 新建用户</button></div>
-          <div class="table-wrap"><table><thead><tr><th>用户名</th><th>共享目录</th><th>权限</th><th>状态</th><th>操作</th></tr></thead><tbody id="userBody"></tbody></table></div>
+          <div class="card-head"><h3>账号</h3><button class="btn-primary" id="addUserBtn">+ 新建账号</button></div>
+          <div class="table-wrap"><table><thead><tr><th>用户名</th><th>状态</th><th>可访问目录</th><th>说明</th><th>操作</th></tr></thead><tbody id="userBody"></tbody></table></div>
+        </div>
+      </section>
+
+      <!-- 账号映射 -->
+      <section class="view" id="view-accounts">
+        <div class="hint-bar">这是客户端实际使用的 FTP 登录名。一个账号访问多个目录时，会自动生成 <code>用户名_2</code>、<code>用户名_3</code> 等登录名。</div>
+        <div class="card">
+          <div class="card-head"><h3>FTP 登录映射</h3><button class="btn-ghost" id="refreshAccounts">↻ 刷新</button></div>
+          <div class="table-wrap"><table><thead><tr><th>登录名</th><th>账号</th><th>共享目录</th><th>路径</th><th>权限</th></tr></thead><tbody id="accountBody"></tbody></table></div>
         </div>
       </section>
 
@@ -143,21 +160,34 @@
   </main>
 </div>
 
-<!-- 用户编辑弹窗 -->
+<!-- 账号编辑弹窗 -->
 <div class="modal" id="userModal">
-  <div class="modal-box">
-    <div class="modal-head"><h3 id="modalTitle">新建用户</h3><button class="icon-btn" id="closeModal">✕</button></div>
+  <div class="modal-box small">
+    <div class="modal-head"><h3 id="modalTitle">新建账号</h3><button class="icon-btn" id="closeModal">✕</button></div>
     <div class="modal-body">
       <label>用户名<input id="uName" type="text" placeholder="例如 admin"></label>
       <label>密码 <small id="pwdHint">留空表示不修改</small><input id="uPass" type="password" placeholder="至少 6 位"></label>
-      <label>共享目录 <small>可多个，第一个为主目录</small></label>
-      <div class="dir-list" id="dirList"></div>
-      <div class="dir-add"><input id="newDir" type="text" placeholder="输入路径，如 D:\share"><button class="btn-ghost" id="pickDir">浏览…</button><button class="btn-ghost" id="addDirBtn">添加</button></div>
-      <label>权限</label>
-      <div class="perm-grid" id="permGrid"></div>
+      <label>说明<input id="uDesc" type="text" placeholder="可选，例如：张三 / 研发部"></label>
       <label class="check"><input id="uDisabled" type="checkbox"><span>禁用此账号</span></label>
     </div>
     <div class="modal-foot"><button class="btn-ghost" id="cancelUser">取消</button><button class="btn-primary" id="saveUser">保存</button></div>
+  </div>
+</div>
+
+<!-- 共享目录编辑弹窗 -->
+<div class="modal" id="shareModal">
+  <div class="modal-box">
+    <div class="modal-head"><h3 id="shareModalTitle">添加共享目录</h3><button class="icon-btn" id="closeShareModal">✕</button></div>
+    <div class="modal-body">
+      <label>显示名称<input id="sName" type="text" placeholder="例如：研发文档"></label>
+      <label>目录路径 <small>客户端登录后看到的根目录</small></label>
+      <div class="dir-add"><input id="sPath" type="text" placeholder="D:\share"><button class="btn-ghost" id="pickShareDir">浏览…</button></div>
+      <label class="check"><input id="sEnabled" type="checkbox" checked><span>启用此共享目录</span></label>
+      <label>说明<input id="sDesc" type="text" placeholder="可选"></label>
+      <label>授权账号 <small>勾选账号并设置各自权限；未勾选的账号无法访问此目录</small></label>
+      <div class="grant-list" id="grantList"></div>
+    </div>
+    <div class="modal-foot"><button class="btn-ghost" id="cancelShare">取消</button><button class="btn-primary" id="saveShare">保存</button></div>
   </div>
 </div>
 

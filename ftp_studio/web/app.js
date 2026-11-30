@@ -41,7 +41,9 @@ function esc(s) {
 const TITLES = {
   dashboard: ['概览', '服务器实时状态与传输统计'],
   connections: ['连接管理', '查看活动连接与安全封禁'],
-  users: ['用户与目录', '管理账号、权限和共享目录'],
+  shares: ['共享目录', '以目录为主体分配账号与权限'],
+  users: ['账号', '管理登录账号（身份与密码）'],
+  accounts: ['登录映射', '客户端实际使用的 FTP 登录名'],
   logs: ['日志', '实时事件流与审计记录'],
   settings: ['设置', '服务器参数与数据管理'],
 };
@@ -55,7 +57,9 @@ document.querySelectorAll('.nav-item').forEach(btn => {
     $('pageTitle').textContent = title;
     $('pageSub').textContent = sub;
     if (btn.dataset.view === 'connections') loadConnections();
+    if (btn.dataset.view === 'shares') loadShares();
     if (btn.dataset.view === 'users') loadUsers();
+    if (btn.dataset.view === 'accounts') loadAccounts();
     if (btn.dataset.view === 'settings') loadSettings();
   });
 });
@@ -227,27 +231,146 @@ async function loadConnections() {
 }
 $('refreshConn').addEventListener('click', loadConnections);
 
-/* ---------- 用户 ---------- */
-let users = [];
+/* ---------- 共享目录（主体） ---------- */
+let users = [], shares = [], accounts = [];
 let settings = null;
 let _settings = null;
-const PERMS = [
-  ['e', '进入目录'], ['l', '列出文件'], ['r', '下载文件'], ['a', '追加文件'],
-  ['d', '删除文件'], ['f', '重命名'], ['m', '创建目录'], ['w', '上传文件'],
-];
+const PERM_LABELS = {
+  e: '进入', l: '列目录', r: '下载', a: '追加',
+  d: '删除', f: '重命名', m: '建目录', w: '上传',
+};
+const PRESETS = {
+  read: 'elr',
+  write: 'elradfmw',
+  full: 'elradfmw',
+};
+
+async function loadShares() {
+  try {
+    [shares, users] = await Promise.all([api('/api/shares'), api('/api/users')]);
+    const grid = $('shareGrid');
+    if (!shares.length) {
+      grid.innerHTML = '<div class="card"><div class="empty-state">还没有共享目录 — 点下方按钮添加</div><div style="text-align:center;padding-bottom:24px"><button class="btn-primary" onclick="openShareModal(null)">+ 添加共享目录</button></div></div>';
+      return;
+    }
+    grid.innerHTML = shares.map(s => {
+      const grants = s.grants.length
+        ? s.grants.map(g => `<div class="grant-row"><span class="grant-user">${esc(g.username)}</span><span class="grant-perm" title="${[...g.permissions].map(k=>PERM_LABELS[k]).join(' / ')}">${esc(g.permissions)}</span></div>`).join('')
+        : '<div class="muted" style="font-size:12px;padding:8px 0">尚未授权任何账号</div>';
+      return `<div class="share-card ${s.enabled ? '' : 'disabled'}">
+        <div class="share-head">
+          <div class="share-ico">▤</div>
+          <div class="share-title">
+            <h3>${esc(s.name)} ${s.enabled ? '' : '<span class="tag red">已停用</span>'}</h3>
+            <div class="share-path ${s.path_exists ? '' : 'missing'}" title="${esc(s.path)}">${esc(s.path)}${s.path_exists ? '' : '  ⚠ 路径不存在'}</div>
+          </div>
+        </div>
+        <div class="share-body">
+          <div class="share-body-label">授权账号 · ${s.grants.length}</div>
+          ${grants}
+        </div>
+        <div class="share-actions">
+          <button class="btn-mini" onclick="openShareModal('${s.id}')">编辑授权</button>
+          <button class="btn-mini danger" onclick="removeShare('${s.id}')">删除</button>
+        </div>
+      </div>`;
+    }).join('') + '<div class="share-card" style="border-style:dashed;display:grid;place-items:center;min-height:180px"><button class="btn-primary" onclick="openShareModal(null)">+ 添加共享目录</button></div>';
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.removeShare = async (id) => {
+  if (!confirm('确定删除这个共享目录？账号授权也会一并移除。')) return;
+  try { await del('/api/shares/' + id); toast('已删除', 'ok'); loadShares(); loadStatus(); } catch (e) { toast(e.message, 'err'); }
+};
+
+let editingShareId = null;
+function renderGrantList() {
+  const box = $('grantList');
+  if (!users.length) {
+    box.innerHTML = '<div class="muted" style="font-size:12px">请先到「账号」页创建账号</div>';
+    return;
+  }
+  box.innerHTML = users.map(u => {
+    const g = editGrants.find(x => x.user_id === u.id);
+    const perms = g ? g.permissions : '';
+    return `<div class="grant-edit">
+      <input type="checkbox" id="grant_${u.id}" ${g ? 'checked' : ''} onchange="toggleGrant('${u.id}',this.checked)">
+      <span class="name">${esc(u.username)}${u.disabled ? ' <span class="tag red">禁用</span>' : ''}</span>
+      <input type="text" id="perm_${u.id}" value="${esc(perms)}" placeholder="elradfmw" ${g ? '' : 'disabled'} title="权限位 e进入 l列目录 r下载 a追加 d删除 f重命名 m建目录 w上传">
+    </div>`;
+  }).join('') + `<div class="perm-presets" style="margin-top:4px">
+    <button class="preset-btn" onclick="applyPreset('read')">只读 elr</button>
+    <button class="preset-btn" onclick="applyPreset('write')">读写 elradfmw</button>
+    <button class="preset-btn" onclick="applyPreset('none')">清空勾选</button>
+  </div>`;
+}
+let editGrants = [];
+window.toggleGrant = (uid, checked) => {
+  if (checked) {
+    if (!editGrants.find(x => x.user_id === uid)) editGrants.push({ user_id: uid, permissions: 'elradfmw' });
+  } else {
+    editGrants = editGrants.filter(x => x.user_id !== uid);
+  }
+  renderGrantList();
+};
+window.applyPreset = (kind) => {
+  if (kind === 'none') { editGrants = []; renderGrantList(); return; }
+  editGrants.forEach(g => { g.permissions = PRESETS[kind] || 'elradfmw'; });
+  renderGrantList();
+};
+function collectGrants() {
+  return users.filter(u => $('grant_' + u.id)?.checked).map(u => ({
+    user_id: u.id,
+    permissions: $('perm_' + u.id)?.value.trim() || 'elradfmw',
+  }));
+}
+window.openShareModal = (id) => {
+  editingShareId = id;
+  const s = shares.find(x => x.id === id);
+  $('shareModalTitle').textContent = s ? '编辑共享目录' : '添加共享目录';
+  $('sName').value = s?.name || '';
+  $('sPath').value = s?.path || '';
+  $('sEnabled').checked = s ? s.enabled : true;
+  $('sDesc').value = s?.description || '';
+  editGrants = s ? s.grants.map(g => ({ user_id: g.user_id, permissions: g.permissions })) : [];
+  renderGrantList();
+  $('shareModal').classList.add('show');
+};
+$('closeShareModal').addEventListener('click', () => $('shareModal').classList.remove('show'));
+$('cancelShare').addEventListener('click', () => $('shareModal').classList.remove('show'));
+$('saveShare').addEventListener('click', async () => {
+  const payload = {
+    name: $('sName').value.trim(),
+    path: $('sPath').value.trim(),
+    enabled: $('sEnabled').checked,
+    description: $('sDesc').value.trim(),
+    grants: collectGrants(),
+  };
+  if (!payload.name) return toast('请输入显示名称', 'err');
+  if (!payload.path) return toast('请输入目录路径', 'err');
+  try {
+    if (editingShareId) await put('/api/shares/' + editingShareId, payload);
+    else await post('/api/shares', payload);
+    $('shareModal').classList.remove('show');
+    toast('已保存', 'ok');
+    loadShares(); loadStatus();
+  } catch (e) { toast(e.message, 'err'); }
+});
+
+/* ---------- 账号（只管身份） ---------- */
 async function loadUsers() {
   try {
-    users = await api('/api/users');
+    [users, shares] = await Promise.all([api('/api/users'), api('/api/shares')]);
     const body = $('userBody');
-    if (!users.length) { body.innerHTML = '<tr><td colspan="5" class="empty-state">暂无用户，点击「新建用户」添加</td></tr>'; return; }
+    if (!users.length) { body.innerHTML = '<tr><td colspan="5" class="empty-state">暂无账号，点击「新建账号」添加</td></tr>'; return; }
     body.innerHTML = users.map(u => {
-      const dirs = u.directories.length ? u.directories.map(d => `<span class="tag">${esc(d)}</span>`).join(' ') : '<span class="muted">未配置</span>';
-      const permTags = PERMS.filter(([k]) => u.permissions.includes(k)).map(([k]) => k).join('');
+      const shareNames = u.shares.length
+        ? u.shares.map(s => `<span class="tag">${esc(s.name)}</span>`).join(' ')
+        : '<span class="muted">未授权任何目录</span>';
       return `<tr>
-        <td><b>${esc(u.username)}</b>${u.description ? `<div class="muted">${esc(u.description)}</div>` : ''}</td>
-        <td>${dirs}</td>
-        <td><code class="mono" style="color:var(--accent)">${esc(permTags)}</code></td>
+        <td><b>${esc(u.username)}</b></td>
         <td><span class="tag ${u.disabled ? 'red' : 'green'}">${u.disabled ? '已禁用' : '正常'}</span></td>
+        <td>${shareNames}</td>
+        <td class="muted">${esc(u.description || '')}</td>
         <td><div class="row-actions"><button class="btn-mini" onclick="editUser('${u.id}')">编辑</button><button class="btn-mini danger" onclick="removeUser('${u.id}')">删除</button></div></td>
       </tr>`;
     }).join('');
@@ -255,58 +378,62 @@ async function loadUsers() {
 }
 window.editUser = (id) => openUserModal(users.find(u => u.id === id));
 window.removeUser = async (id) => {
-  if (!confirm('确定删除这个用户？')) return;
-  try { await del('/api/users/' + id); toast('已删除', 'ok'); loadUsers(); } catch (e) { toast(e.message, 'err'); }
+  if (!confirm('确定删除这个账号？该账号在所有目录上的授权也会移除。')) return;
+  try { await del('/api/users/' + id); toast('已删除', 'ok'); loadUsers(); loadShares(); loadStatus(); } catch (e) { toast(e.message, 'err'); }
 };
 
-let editingId = null, editDirs = [];
-function renderDirs() {
-  $('dirList').innerHTML = editDirs.length
-    ? editDirs.map((d, i) => `<div class="dir-item"><span>${esc(d)}${i === 0 ? ' <span class="tag green">主目录</span>' : ''}</span><button class="btn-mini danger" onclick="removeDir(${i})">✕</button></div>`).join('')
-    : '<div class="muted" style="font-size:12px">尚未添加共享目录</div>';
-}
-window.removeDir = (i) => { editDirs.splice(i, 1); renderDirs(); };
-function renderPerms(selected) {
-  $('permGrid').innerHTML = PERMS.map(([k, label]) => `<label class="perm-item"><input type="checkbox" value="${k}" ${selected.includes(k) ? 'checked' : ''}>${label}</label>`).join('');
-}
+let editingUserId = null;
 function openUserModal(user) {
-  editingId = user?.id || null;
-  $('modalTitle').textContent = user ? '编辑用户' : '新建用户';
+  editingUserId = user?.id || null;
+  $('modalTitle').textContent = user ? '编辑账号' : '新建账号';
   $('uName').value = user?.username || '';
   $('uPass').value = '';
+  $('uDesc').value = user?.description || '';
   $('pwdHint').textContent = user ? '留空表示不修改密码' : '至少 6 位';
   $('uDisabled').checked = user?.disabled || false;
-  editDirs = [...(user?.directories || [])];
-  renderDirs();
-  renderPerms(user?.permissions || 'elradfmw');
   $('userModal').classList.add('show');
 }
 $('addUserBtn').addEventListener('click', () => openUserModal(null));
 $('closeModal').addEventListener('click', () => $('userModal').classList.remove('show'));
 $('cancelUser').addEventListener('click', () => $('userModal').classList.remove('show'));
-$('addDirBtn').addEventListener('click', () => {
-  const v = $('newDir').value.trim();
-  if (!v) return;
-  editDirs.push(v); $('newDir').value = ''; renderDirs();
-});
 $('saveUser').addEventListener('click', async () => {
   const username = $('uName').value.trim();
   const password = $('uPass').value;
   if (!username) return toast('请输入用户名', 'err');
-  if (!editingId && password.length < 6) return toast('密码至少 6 位', 'err');
-  const permissions = [...$('permGrid').querySelectorAll('input:checked')].map(x => x.value).join('');
-  const payload = { username, directories: editDirs, permissions, disabled: $('uDisabled').checked, description: '' };
+  if (!editingUserId && password.length < 6) return toast('密码至少 6 位', 'err');
+  const payload = {
+    username,
+    disabled: $('uDisabled').checked,
+    description: $('uDesc').value.trim(),
+  };
   if (password) payload.password = password;
   try {
-    if (editingId) await put('/api/users/' + editingId, payload);
+    if (editingUserId) await put('/api/users/' + editingUserId, payload);
     else await post('/api/users', payload);
     $('userModal').classList.remove('show');
-    toast('已保存', 'ok');
-    loadUsers(); loadStatus();
+    toast('已保存 — 记得到「共享目录」给这个账号授权', 'ok');
+    loadUsers(); loadShares(); loadStatus();
   } catch (e) { toast(e.message, 'err'); }
 });
 
-/* 目录浏览弹窗 */
+/* ---------- 登录映射（只读） ---------- */
+async function loadAccounts() {
+  try {
+    accounts = await api('/api/accounts');
+    const body = $('accountBody');
+    if (!accounts.length) { body.innerHTML = '<tr><td colspan="5" class="empty-state">暂无映射 — 先在共享目录里授权账号</td></tr>'; return; }
+    body.innerHTML = accounts.map(a => `<tr>
+      <td><code class="mono" style="color:var(--accent);font-weight:600">${esc(a.ftp_username)}</code></td>
+      <td>${esc(a.username)}</td>
+      <td><span class="tag">${esc(a.share_name)}</span></td>
+      <td class="mono muted">${esc(a.path)}</td>
+      <td><code class="mono" style="color:var(--purple)">${esc(a.permissions)}</code></td>
+    </tr>`).join('');
+  } catch (e) { toast(e.message, 'err'); }
+}
+$('refreshAccounts').addEventListener('click', loadAccounts);
+
+/* ---------- 目录浏览弹窗 ---------- */
 let dirCallback = null;
 async function openDirBrowser(cb) {
   dirCallback = cb;
@@ -325,8 +452,9 @@ async function browseDir(path) {
     });
   } catch (e) { toast(e.message, 'err'); }
 }
-$('pickDir').addEventListener('click', () => openDirBrowser(p => {
-  if (!editDirs.includes(p)) { editDirs.push(p); renderDirs(); }
+$('pickShareDir').addEventListener('click', () => openDirBrowser(p => {
+  $('sPath').value = p;
+  if (!$('sName').value.trim()) $('sName').value = p.split(/[\\/]/).filter(Boolean).pop() || p;
   $('dirModal').classList.remove('show');
 }));
 $('closeDirModal').addEventListener('click', () => $('dirModal').classList.remove('show'));
@@ -388,7 +516,7 @@ $('restoreInput').addEventListener('change', async (e) => {
     const data = JSON.parse(await f.text());
     await post('/api/restore', data);
     toast('配置已恢复', 'ok');
-    await loadSettings(); await loadUsers(); await loadStatus();
+    await loadSettings(); await loadUsers(); await loadShares(); await loadStatus();
   } catch (err) { toast('恢复失败: ' + err.message, 'err'); }
   e.target.value = '';
 });
