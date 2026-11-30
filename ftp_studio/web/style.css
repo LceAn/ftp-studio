@@ -156,6 +156,24 @@ body {
 .ep-row code { font-family: "Cascadia Code", Consolas, monospace; color: var(--text); background: var(--panel-2); padding: 2px 8px; border-radius: 5px; }
 .ellipsis { max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* 实时传输 */
+.transfer-list { padding: 6px 20px 18px; }
+.transfer-item { padding: 13px 0; border-bottom: 1px solid var(--line); }
+.transfer-item:last-child { border: 0; }
+.transfer-top { display: flex; align-items: center; gap: 10px; margin-bottom: 9px; }
+.transfer-dir { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; font-size: 13px; flex-shrink: 0; }
+.transfer-dir.up { background: rgba(167,139,250,.14); color: var(--purple); }
+.transfer-dir.down { background: rgba(74,222,128,.14); color: var(--green); }
+.transfer-name { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.transfer-meta { font-family: Consolas, monospace; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.transfer-speed { color: var(--accent); font-weight: 600; min-width: 92px; text-align: right; }
+.progress-track { height: 6px; background: var(--bg-soft); border-radius: 4px; overflow: hidden; position: relative; }
+.progress-fill { height: 100%; border-radius: 4px; transition: width .2s linear; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.progress-fill.up { background: linear-gradient(90deg, var(--purple), var(--accent-2)); }
+.progress-fill.indeterminate { width: 30% !important; animation: slide 1.2s ease-in-out infinite; }
+@keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+.transfer-bottom { display: flex; justify-content: space-between; margin-top: 6px; font-size: 10.5px; color: var(--muted); font-family: Consolas, monospace; }
+
 /* 活动流 */
 .activity { padding: 10px 20px 16px; max-height: 250px; overflow-y: auto; }
 .act-item { display: flex; gap: 12px; align-items: flex-start; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }

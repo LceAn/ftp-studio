@@ -129,6 +129,9 @@ function pushActivity(ev) {
     case 'login_failed': text = `登录失败 <b>${esc(ev.user)}</b> · ${esc(ev.ip)}`; break;
     case 'transfer': text = `${ev.kind === 'upload' ? '上传' : '下载'} <b>${esc(ev.file?.split(/[\\/]/).pop())}</b> · ${fmtBytes(ev.size)}`; break;
     case 'server': text = esc(ev.message); break;
+    case 'progress':
+      text = `${ev.transfer?.direction === 'upload' ? '上传' : '下载'} <b>${esc(ev.transfer?.file?.split(/[\\/]/).pop())}</b> · ${fmtBytes(ev.transfer?.speed)}/s`;
+      break;
     case 'security': text = `<b>安全</b> ${esc(ev.message)}`; break;
     case 'error': case 'warning': text = esc(ev.message); break;
     default: text = esc(JSON.stringify(ev).slice(0, 100));
@@ -140,6 +143,45 @@ function pushActivity(ev) {
     loadStatus();
   }
 }
+/* ---------- 实时传输进度 ---------- */
+const activeTransfers = new Map();
+function renderTransfers() {
+  const box = $('transferList');
+  const list = [...activeTransfers.values()];
+  $('transferCount').textContent = list.length + ' 个进行中';
+  if (!list.length) {
+    box.innerHTML = '<div class="empty-state">暂无传输任务 — 上传或下载文件时这里会显示进度</div>';
+    return;
+  }
+  box.innerHTML = list.map(t => {
+    const up = t.direction === 'upload';
+    const name = esc(t.file?.split(/[\\/]/).pop() || '未知文件');
+    const known = t.total > 0;
+    const pct = known ? Math.min(t.percent || 0, 100) : 0;
+    const pctText = known ? `${pct.toFixed(1)}%` : `${fmtBytes(t.transferred)} 已传`;
+    return `<div class="transfer-item">
+      <div class="transfer-top">
+        <div class="transfer-dir ${up ? 'up' : 'down'}">${up ? '↑' : '↓'}</div>
+        <div class="transfer-name" title="${esc(t.file)}">${name}</div>
+        <div class="transfer-meta">${esc(t.user || '-')}@${esc(t.ip)}</div>
+        <div class="transfer-speed">${fmtBytes(t.speed)}/s</div>
+      </div>
+      <div class="progress-track"><div class="progress-fill ${up ? 'up' : ''} ${known ? '' : 'indeterminate'}" style="width:${pct}%"></div></div>
+      <div class="transfer-bottom"><span>${pctText}</span><span>${fmtBytes(t.transferred)}${known ? ' / ' + fmtBytes(t.total) : ''}</span></div>
+    </div>`;
+  }).join('');
+}
+function handleProgress(ev) {
+  const t = ev.transfer;
+  if (!t) return;
+  if (t.done) {
+    activeTransfers.delete(t.id);
+  } else {
+    activeTransfers.set(t.id, t);
+  }
+  renderTransfers();
+}
+
 function pushLog(ev) {
   const box = $('logbox');
   const el = document.createElement('div');
@@ -159,6 +201,7 @@ function connectEvents() {
     try {
       const ev = JSON.parse(e.data);
       if (ev.type === 'hello') return;
+      if (ev.type === 'progress') { handleProgress(ev); return; }
       pushActivity(ev);
       pushLog(ev);
     } catch (_) {}
@@ -357,4 +400,7 @@ $('restoreInput').addEventListener('change', async (e) => {
   connectEvents();
   const history = await api('/api/events/history?limit=60').catch(() => []);
   history.forEach(ev => { pushLog(ev); });
+  const active = await api('/api/transfers').catch(() => []);
+  active.forEach(t => activeTransfers.set(t.id, t));
+  renderTransfers();
 })();

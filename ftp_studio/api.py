@@ -82,6 +82,10 @@ def create_app(cfg: AppConfig, manager: FTPManager, bus: EventBus) -> FastAPI:
     def connections() -> list[dict[str, Any]]:
         return manager.connections()
 
+    @app.get("/api/transfers")
+    def transfers() -> list[dict[str, Any]]:
+        return manager.snapshot().get("transfers", [])
+
     @app.get("/api/events")
     async def events():
         q = bus.subscribe()

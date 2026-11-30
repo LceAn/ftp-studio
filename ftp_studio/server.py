@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from pyftpdlib.authorizers import AuthenticationFailed, DummyAuthorizer
-from pyftpdlib.handlers import FTPHandler
+from pyftpdlib.handlers import DTPHandler, FTPHandler
 from pyftpdlib.servers import FTPServer
 
 from .config import AppConfig, User, verify_password
@@ -48,8 +48,8 @@ class EventBus:
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
 
-    def publish(self, kind: str, **data: Any) -> None:
-        ev = Event(type=kind, ts=_now(), data=data)
+    def publish(self, event_type: str, **data: Any) -> None:
+        ev = Event(type=event_type, ts=_now(), data=data)
         with self._lock:
             self._history.append(ev)
             subs = list(self._subs)
@@ -127,8 +127,66 @@ class StudioAuthorizer(DummyAuthorizer):
             raise AuthenticationFailed("密码错误")
 
 
+class StudioDTP(DTPHandler):
+    """在数据通道上采样传输进度。
+
+    pyftpdlib 是事件驱动的单线程模型：上传时 handle_read() 每次读一块，
+    下载时 initiate_send() 每次发一块。我们在这两个入口累加字节数，
+    按固定间隔向 EventBus 推进度事件，避免每条数据都发事件刷屏。
+    """
+
+    PROGRESS_INTERVAL = 0.08  # 秒，80ms 刷新对 UI 足够流畅
+
+    def _report(self, direction: str) -> None:
+        handler = self.cmd_channel
+        manager = getattr(handler, "manager", None)
+        if manager is None:
+            return
+        now = time.monotonic()
+        if now - getattr(self, "_last_report", 0) < self.PROGRESS_INTERVAL:
+            return
+        self._last_report = now
+        transferred = (
+            self.tot_bytes_received if direction == "upload" else self.tot_bytes_sent
+        )
+        total = getattr(handler, "_transfer_total", 0) or 0
+        manager.on_progress(handler, direction, transferred, total)
+
+    def handle_read(self) -> None:
+        super().handle_read()
+        self._report("upload")
+
+    # pyftpdlib 2.0 把 handle_read_event 在类定义时绑定到 handle_read，
+    # 直接覆写 handle_read 不会生效，必须同步覆写这个别名。
+    handle_read_event = handle_read
+
+    def initiate_send(self) -> None:
+        super().initiate_send()
+        self._report("download")
+
+    def handle_close(self) -> None:
+        # 传输结束时补发一次 100%（或实际字节数），让前端进度条收尾
+        try:
+            handler = self.cmd_channel
+            manager = getattr(handler, "manager", None)
+            if manager is not None:
+                direction = "upload" if self.receive else "download"
+                total = getattr(handler, "_transfer_total", 0) or 0
+                transferred = (
+                    self.tot_bytes_received
+                    if direction == "upload"
+                    else self.tot_bytes_sent
+                )
+                manager.on_progress(
+                    handler, direction, transferred, total, done=True
+                )
+        finally:
+            super().handle_close()
+
+
 class StudioHandler(FTPHandler):
     manager: "FTPManager"
+    dtp_handler = StudioDTP
 
     def on_connect(self) -> None:
         self.manager.on_connect(self)
@@ -157,6 +215,39 @@ class StudioHandler(FTPHandler):
     def on_cmd(self, cmd: str, arg: str) -> None:
         self.manager.on_command(self, cmd, arg)
 
+    # --- 传输大小追踪 ---
+    def ftp_ALLO(self, line: str) -> None:
+        """客户端声明即将上传的字节数（FileZilla 等会发）。"""
+        try:
+            self._transfer_total = int(line.strip())
+        except (ValueError, AttributeError):
+            self._transfer_total = 0
+        super().ftp_ALLO(line)
+
+    def ftp_STOR(self, file: str, mode: str = "w") -> None:
+        # STOR 时 ALLO 可能没发过，用 0 表示未知，进度条显示已传字节
+        if not getattr(self, "_transfer_total", 0):
+            self._transfer_total = 0
+        self._transfer_file = file
+        return super().ftp_STOR(file, mode)
+
+    def ftp_RETR(self, file: str):
+        """下载时从文件系统取大小，进度条能给出百分比。"""
+        try:
+            self._transfer_total = int(self.fs.getsize(file))
+        except Exception:
+            self._transfer_total = 0
+        self._transfer_file = file
+        return super().ftp_RETR(file)
+
+    def log_transfer(
+        self, cmd: str, filename: str, receive: bool,
+        completed: bool, elapsed: float, bytes: int,
+    ) -> None:
+        """pyftpdlib 2.0 传输完成回调，bytes 是准确字节数。"""
+        self._last_transfer_bytes = bytes
+        super().log_transfer(cmd, filename, receive, completed, elapsed, bytes)
+
 
 class FTPManager:
     def __init__(self, cfg: AppConfig, bus: EventBus) -> None:
@@ -168,6 +259,7 @@ class FTPManager:
         self._failures: dict[str, list[float]] = defaultdict(list)
         self._banned: dict[str, float] = {}
         self._connections: dict[int, dict[str, Any]] = {}
+        self._transfers: dict[int, dict[str, Any]] = {}  # 活跃传输，key = handler id
         self.stats: dict[str, Any] = {
             "started_at": None,
             "bytes_in": 0,
@@ -319,8 +411,64 @@ class FTPManager:
             self.stats["banned_ips"] = len(self._banned)
             self.bus.publish("security", ip=ip, message=f"IP {ip} 连续登录失败 5 次，封禁 15 分钟")
 
+    def on_progress(
+        self,
+        handler: Any,
+        direction: str,
+        transferred: int,
+        total: int,
+        done: bool = False,
+    ) -> None:
+        """DTP 数据块采样回调，节流后推送给前端。"""
+        key = id(handler)
+        info = self._transfers.setdefault(
+            key,
+            {
+                "id": key,
+                "user": getattr(handler, "username", "") or "",
+                "ip": handler.remote_ip,
+                "direction": direction,
+                "file": getattr(handler, "_transfer_file", "") or "",
+                "started_at": time.time(),
+                "_last_bytes": 0,
+                "_last_time": time.time(),
+                "_speed_history": [],
+            },
+        )
+        now = time.time()
+        delta_bytes = max(transferred - info["_last_bytes"], 0)
+        delta_time = max(now - info["_last_time"], 0.001)
+        info["_last_bytes"] = transferred
+        info["_last_time"] = now
+        # 滑动平均：避免第一帧瞬时值爆表，也平滑网络抖动
+        instant = delta_bytes / delta_time
+        history = info["_speed_history"]
+        history.append(instant)
+        if len(history) > 5:
+            history.pop(0)
+        info["speed"] = round(sum(history) / len(history), 1)
+        info["transferred"] = transferred
+        info["total"] = total
+        elapsed = max(now - info["started_at"], 0.001)
+        if total > 0:
+            info["percent"] = min(round(transferred / total * 100, 1), 100.0)
+        else:
+            info["percent"] = 0.0  # 总大小未知，前端走不确定进度条
+
+        public = {k: v for k, v in info.items() if not k.startswith("_")}
+        self.bus.publish(
+            "progress",
+            transfer={
+                **public,
+                "duration": round(elapsed, 1),
+                "done": done,
+            },
+        )
+        if done:
+            self._transfers.pop(key, None)
+
     def on_transfer(self, handler: Any, kind: str, file: str) -> None:
-        size = getattr(handler, "bytes_transferred", 0) or 0
+        size = getattr(handler, "_last_transfer_bytes", 0) or 0
         if kind == "upload":
             self.stats["bytes_in"] += size
             self.stats["files_in"] += 1
@@ -328,6 +476,8 @@ class FTPManager:
             self.stats["bytes_out"] += size
             self.stats["files_out"] += 1
         self.bus.publish("transfer", kind=kind, file=file, ip=handler.remote_ip, size=size)
+        # 传输完成回调后清理进度状态
+        self._transfers.pop(id(handler), None)
 
     def on_command(self, handler: Any, cmd: str, arg: str) -> None:
         info = self._connections.get(id(handler))
@@ -352,6 +502,7 @@ class FTPManager:
             "running": self.running,
             "uptime": uptime,
             "connections": len(self._connections),
+            "transfers": list(self._transfers.values()),
             "stats": {**self.stats, "banned_ips": len(self._banned)},
             "banned": [
                 {"ip": ip, "until": datetime.fromtimestamp(ts).strftime("%H:%M:%S")}
