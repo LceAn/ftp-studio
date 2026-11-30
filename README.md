@@ -17,7 +17,7 @@
 
 ## 快速开始
 
-**Windows 最简单：双击 `start.bat`。** 它会自动找一个装好依赖的 Python（优先系统 Python 3.11/3.12/3.13），不用你管 PATH 里是哪一个。启动后弹出一个名为 **"FTP Studio" 的桌面窗口**（内嵌 Edge WebView2，不是浏览器标签页，也不是网页）。关掉窗口即退出程序。
+**Windows 最简单：双击 `start.bat`。** 它会自动找一个装好依赖的 Python（优先系统 Python 3.11/3.12/3.13），启动后弹出一个名为 **"FTP Studio" 的独立桌面窗口**（无地址栏、无标签页）。关掉窗口即退出程序。
 
 命令行方式：
 
@@ -30,9 +30,14 @@ python -m ftp_studio.main
 
 # 启动时不自动开启 FTP 服务
 python -m ftp_studio.main --no-server
+
+# 换桌面引擎（默认 edge；可选 chrome / auto / pywebview）
+python -m ftp_studio.main --engine chrome
 ```
 
-> **只有调试时才用** `python -m ftp_studio.main --browser` —— 它会用系统浏览器打开管理界面（地址 `http://127.0.0.1:8765`），看起来就像普通网页。我之前测试时一直用这个参数启动，所以你会以为只有 Web 端。正式使用别加这个参数。
+**桌面引擎说明**：默认用 Edge 的 `--app` 模式——独立窗口、无浏览器工具栏，渲染可靠。原因是 pywebview/WebView2 在部分环境（远程桌面、无 GPU）下会初始化失败导致**黑屏**；Edge/Chrome 用系统已装好的浏览器引擎，没这个问题。`--engine pywebview` 可显式切回 pywebview（适合 WebView2 正常的机器）。
+
+> **只有调试时才用** `python -m ftp_studio.main --browser` —— 用系统浏览器打开管理界面（地址 `http://127.0.0.1:8765`），看起来就是普通网页。正式使用别加这个参数。
 
 首次运行会自动创建 `admin / admin123` 账号并生成 `config.json`。**启动后第一件事：到「账号」改密码，到「共享目录」添加目录并授权账号。**
 

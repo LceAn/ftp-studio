@@ -90,6 +90,7 @@ class UISettings(BaseModel):
     language: str = "zh-CN"
     auto_start: bool = True
     minimize_to_tray: bool = True
+    app_engine: Literal["edge", "chrome", "auto", "pywebview"] = "edge"
 
 
 class AppConfig(BaseModel):
