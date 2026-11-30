@@ -55,6 +55,10 @@ if not defined PY (
     )
 )
 
-echo Starting FTP Studio with: %PY%
+echo.
+echo   FTP Studio 正在启动...
+echo   稍后会弹出一个名为 "FTP Studio" 的桌面窗口（不是浏览器标签页）。
+echo   如果没看到窗口，看一下任务栏；关掉窗口即可退出程序。
+echo.
 %PY% -m ftp_studio.main
 if errorlevel 1 pause

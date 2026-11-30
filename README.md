@@ -17,7 +17,7 @@
 
 ## 快速开始
 
-**Windows 最简单：双击 `start.bat`。** 它会自动找一个装好依赖的 Python（优先系统 Python 3.11/3.12/3.13），不用你管 PATH 里是哪一个。启动后桌面窗口会自动弹出。
+**Windows 最简单：双击 `start.bat`。** 它会自动找一个装好依赖的 Python（优先系统 Python 3.11/3.12/3.13），不用你管 PATH 里是哪一个。启动后弹出一个名为 **"FTP Studio" 的桌面窗口**（内嵌 Edge WebView2，不是浏览器标签页，也不是网页）。关掉窗口即退出程序。
 
 命令行方式：
 
@@ -25,15 +25,14 @@
 # 安装依赖（用哪个 python 启动，就用哪个 python 装）
 python -m pip install -r requirements.txt
 
-# 启动桌面应用
+# 桌面应用（默认，推荐）
 python -m ftp_studio.main
-
-# 或指定用浏览器打开（调试时方便）
-python -m ftp_studio.main --browser
 
 # 启动时不自动开启 FTP 服务
 python -m ftp_studio.main --no-server
 ```
+
+> **只有调试时才用** `python -m ftp_studio.main --browser` —— 它会用系统浏览器打开管理界面（地址 `http://127.0.0.1:8765`），看起来就像普通网页。我之前测试时一直用这个参数启动，所以你会以为只有 Web 端。正式使用别加这个参数。
 
 首次运行会自动创建 `admin / admin123` 账号并生成 `config.json`。**启动后第一件事：到「账号」改密码，到「共享目录」添加目录并授权账号。**
 
