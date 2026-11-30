@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# FTP Studio 本地配置与测试数据
+config.json
+config.json.tmp
+config.backup-*.json
+testdata/
+

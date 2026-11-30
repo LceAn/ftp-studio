@@ -1,0 +1,5 @@
+fastapi>=0.115
+uvicorn>=0.30
+pyftpdlib>=2.0
+pywebview>=5.0
+pydantic>=2.0

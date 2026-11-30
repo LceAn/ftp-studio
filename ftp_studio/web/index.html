@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FTP Studio</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <!-- 侧边栏 -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">FS</div>
+      <div class="brand-text"><strong>FTP Studio</strong><span>server console</span></div>
+    </div>
+    <nav class="nav">
+      <button class="nav-item active" data-view="dashboard"><span class="ico">◫</span>概览</button>
+      <button class="nav-item" data-view="connections"><span class="ico">⇄</span>连接<span class="badge" id="navConn">0</span></button>
+      <button class="nav-item" data-view="users"><span class="ico">♙</span>用户与目录</button>
+      <button class="nav-item" data-view="logs"><span class="ico">≡</span>日志</button>
+      <button class="nav-item" data-view="settings"><span class="ico">⚙</span>设置</button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="status-mini"><span class="dot" id="sideDot"></span><span id="sideStatus">未运行</span></div>
+      <button class="btn-power" id="powerBtn"><span id="powerIcon">▶</span><span id="powerText">启动服务</span></button>
+    </div>
+  </aside>
+
+  <!-- 主区域 -->
+  <main class="main">
+    <header class="topbar">
+      <div><h1 id="pageTitle">概览</h1><p id="pageSub">服务器实时状态与传输统计</p></div>
+      <div class="top-actions">
+        <div class="status-pill" id="statusPill"><span class="dot"></span><span id="statusText">未运行</span></div>
+        <button class="icon-btn" id="themeBtn" title="切换主题">◐</button>
+      </div>
+    </header>
+
+    <div class="content" id="content">
+      <!-- 概览 -->
+      <section class="view active" id="view-dashboard">
+        <div class="hero">
+          <div class="hero-main">
+            <div class="hero-label">服务器状态</div>
+            <div class="hero-value" id="heroState">已停止</div>
+            <div class="hero-meta" id="heroMeta">点击左侧「启动服务」开始</div>
+          </div>
+          <div class="hero-ring"><svg viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="52"/><circle class="ring-fg" id="ringFg" cx="60" cy="60" r="52"/></svg><div class="ring-label" id="ringLabel">OFF</div></div>
+        </div>
+
+        <div class="kpis">
+          <div class="kpi"><div class="kpi-ico cyan">⇄</div><div><div class="kpi-label">活动连接</div><div class="kpi-value" id="kpiConn">0</div></div></div>
+          <div class="kpi"><div class="kpi-ico green">↓</div><div><div class="kpi-label">累计下载</div><div class="kpi-value" id="kpiDown">0 B</div></div></div>
+          <div class="kpi"><div class="kpi-ico purple">↑</div><div><div class="kpi-label">累计上传</div><div class="kpi-value" id="kpiUp">0 B</div></div></div>
+          <div class="kpi"><div class="kpi-ico orange">◷</div><div><div class="kpi-label">运行时间</div><div class="kpi-value" id="kpiUptime">—</div></div></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>实时活动</h3><span class="live-tag"><span class="pulse"></span>LIVE</span></div>
+            <div class="activity" id="activity"><div class="empty-state">等待事件…</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3> endpoint</h3><span class="muted" id="endpoint">—</span></div>
+            <div class="endpoint-box">
+              <div class="ep-row"><span>监听地址</span><code id="epHost">—</code></div>
+              <div class="ep-row"><span>端口</span><code id="epPort">—</code></div>
+              <div class="ep-row"><span>被动端口</span><code id="epPassive">默认</code></div>
+              <div class="ep-row"><span>账号数</span><code id="epUsers">0</code></div>
+              <div class="ep-row"><span>配置路径</span><code id="epConfig" class="ellipsis">—</code></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 连接 -->
+      <section class="view" id="view-connections">
+        <div class="card">
+          <div class="card-head"><h3>当前连接</h3><button class="btn-ghost" id="refreshConn">↻ 刷新</button></div>
+          <div class="table-wrap"><table><thead><tr><th>用户</th><th>IP 地址</th><th>当前命令</th><th>持续时间</th></tr></thead><tbody id="connBody"><tr><td colspan="4" class="empty-state">暂无活动连接</td></tr></tbody></table></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>封禁列表</h3></div>
+          <div id="banList" class="ban-list"><div class="empty-state">无封禁 IP</div></div>
+        </div>
+      </section>
+
+      <!-- 用户 -->
+      <section class="view" id="view-users">
+        <div class="card">
+          <div class="card-head"><h3>用户账号</h3><button class="btn-primary" id="addUserBtn">+ 新建用户</button></div>
+          <div class="table-wrap"><table><thead><tr><th>用户名</th><th>共享目录</th><th>权限</th><th>状态</th><th>操作</th></tr></thead><tbody id="userBody"></tbody></table></div>
+        </div>
+      </section>
+
+      <!-- 日志 -->
+      <section class="view" id="view-logs">
+        <div class="card">
+          <div class="card-head"><h3>事件日志</h3><div><button class="btn-ghost" id="clearLog">清空显示</button></div></div>
+          <div class="logbox" id="logbox"></div>
+        </div>
+      </section>
+
+      <!-- 设置 -->
+      <section class="view" id="view-settings">
+        <div class="settings-grid">
+          <div class="card">
+            <div class="card-head"><h3>服务器</h3></div>
+            <div class="form">
+              <label>监听地址<input id="setHost" type="text"></label>
+              <label>端口<input id="setPort" type="number" min="1" max="65535"></label>
+              <label>被动端口段 <small>如 50000-50100，留空为默认</small><input id="setPassive" type="text"></label>
+              <label>最大连接数 <small>0 = 不限</small><input id="setMaxConn" type="number" min="0"></label>
+              <label>每 IP 最大连接 <small>0 = 不限</small><input id="setMaxPerIp" type="number" min="0"></label>
+              <label>空闲超时（秒）<input id="setTimeout" type="number" min="0"></label>
+              <label class="check"><input id="setAnon" type="checkbox"><span>允许匿名访问</span></label>
+              <label class="check"><input id="setActive" type="checkbox"><span>允许主动模式（PORT/EPRT）</span></label>
+              <label>欢迎语<input id="setBanner" type="text"></label>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>界面与数据</h3></div>
+            <div class="form">
+              <label>主题<select id="setTheme"><option value="dark">深色</option><option value="light">浅色</option></select></label>
+              <label class="check"><input id="setAutoStart" type="checkbox"><span>启动时自动开启 FTP 服务</span></label>
+              <div class="form-actions">
+                <button class="btn-primary" id="saveSettings">保存设置</button>
+                <button class="btn-ghost" id="backupBtn">下载配置备份</button>
+                <label class="btn-ghost file-btn">恢复配置<input id="restoreInput" type="file" accept=".json" hidden></label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- 用户编辑弹窗 -->
+<div class="modal" id="userModal">
+  <div class="modal-box">
+    <div class="modal-head"><h3 id="modalTitle">新建用户</h3><button class="icon-btn" id="closeModal">✕</button></div>
+    <div class="modal-body">
+      <label>用户名<input id="uName" type="text" placeholder="例如 admin"></label>
+      <label>密码 <small id="pwdHint">留空表示不修改</small><input id="uPass" type="password" placeholder="至少 6 位"></label>
+      <label>共享目录 <small>可多个，第一个为主目录</small></label>
+      <div class="dir-list" id="dirList"></div>
+      <div class="dir-add"><input id="newDir" type="text" placeholder="输入路径，如 D:\share"><button class="btn-ghost" id="pickDir">浏览…</button><button class="btn-ghost" id="addDirBtn">添加</button></div>
+      <label>权限</label>
+      <div class="perm-grid" id="permGrid"></div>
+      <label class="check"><input id="uDisabled" type="checkbox"><span>禁用此账号</span></label>
+    </div>
+    <div class="modal-foot"><button class="btn-ghost" id="cancelUser">取消</button><button class="btn-primary" id="saveUser">保存</button></div>
+  </div>
+</div>
+
+<!-- 目录浏览弹窗 -->
+<div class="modal" id="dirModal">
+  <div class="modal-box small">
+    <div class="modal-head"><h3>选择目录</h3><button class="icon-btn" id="closeDirModal">✕</button></div>
+    <div class="modal-body">
+      <div class="dir-browser"><div class="dir-path" id="dirPath">—</div><div class="dir-items" id="dirItems"></div></div>
+    </div>
+    <div class="modal-foot"><button class="btn-ghost" id="cancelDir">取消</button><button class="btn-primary" id="chooseDir">选择当前目录</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
