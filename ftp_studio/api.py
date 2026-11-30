@@ -433,26 +433,54 @@ def create_app(cfg: AppConfig, manager: FTPManager, bus: EventBus) -> FastAPI:
         return {"ok": True}
 
     # --- 目录浏览（供 UI 选择共享目录） ---
-    @app.get("/api/fs/list")
-    def fs_list(path: str = "") -> dict[str, Any]:
-        p = Path(path) if path else Path(os.path.expanduser("~"))
-        if not p.exists() or not p.is_dir():
-            raise HTTPException(400, "目录不存在")
-        try:
-            items = [
-                {"name": x.name, "path": str(x), "is_dir": x.is_dir()}
-                for x in p.iterdir()
-                if x.is_dir()
-            ]
-        except PermissionError as exc:
-            raise HTTPException(403, str(exc)) from exc
-        return {"current": str(p), "parent": str(p.parent) if p.parent != p else "", "items": sorted(items, key=lambda x: x["name"].lower())}
-
-    @app.get("/api/fs/drives")
-    def fs_drives() -> list[str]:
+    def _drives() -> list[str]:
         import string
 
         return [f"{c}:\\" for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")]
+
+    @app.get("/api/fs/drives")
+    def fs_drives() -> list[str]:
+        return _drives()
+
+    @app.get("/api/fs/list")
+    def fs_list(path: str = "") -> dict[str, Any]:
+        """列出目录内容。path 为空时返回盘符根目录列表。"""
+        if not path:
+            return {
+                "current": "",
+                "parent": None,
+                "is_root": True,
+                "drives": _drives(),
+                "items": [],
+            }
+        try:
+            p = Path(path)
+        except Exception as exc:
+            raise HTTPException(400, f"路径无效: {exc}") from exc
+        if not p.exists():
+            raise HTTPException(404, "目录不存在")
+        if not p.is_dir():
+            raise HTTPException(400, "这不是一个目录")
+        try:
+            items = []
+            for x in p.iterdir():
+                try:
+                    items.append({"name": x.name, "path": str(x), "is_dir": x.is_dir()})
+                except OSError:
+                    continue
+        except PermissionError as exc:
+            raise HTTPException(403, f"没有权限访问此目录: {exc}") from exc
+        # 目录在前、文件在后；同类按名称排序
+        items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
+        # 盘符根的 parent 是自己 → 用哨兵让前端能退回「盘符选择」层
+        parent = str(p.parent) if p.parent != p else "__DRIVES__"
+        return {
+            "current": str(p),
+            "parent": parent,
+            "is_root": parent == "__DRIVES__",
+            "drives": _drives(),
+            "items": items,
+        }
 
     # --- 备份 / 恢复 ---
     @app.get("/api/backup")

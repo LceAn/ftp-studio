@@ -435,33 +435,79 @@ $('refreshAccounts').addEventListener('click', loadAccounts);
 
 /* ---------- 目录浏览弹窗 ---------- */
 let dirCallback = null;
-async function openDirBrowser(cb) {
+let dirCurrentPath = '';
+
+async function openDirBrowser(cb, initial = '') {
   dirCallback = cb;
   $('dirModal').classList.add('show');
-  await browseDir('');
+  await browseDir(initial);
 }
+
 async function browseDir(path) {
   try {
     const data = await api('/api/fs/list?path=' + encodeURIComponent(path));
-    $('dirPath').textContent = data.current;
+    dirCurrentPath = data.current || '';
+    $('dirPath').textContent = data.current || '选择磁盘驱动器';
     $('dirPath').dataset.path = data.current;
-    $('dirItems').innerHTML = `<div class="dir-row" data-path="${esc(data.parent)}">📁 ..</div>` +
-      data.items.map(i => `<div class="dir-row" data-path="${esc(i.path)}">📁 ${esc(i.name)}</div>`).join('');
-    $('dirItems').querySelectorAll('.dir-row').forEach(row => {
+    $('dirPathInput').value = data.current;
+
+    // 盘符快捷栏
+    const drives = data.drives || [];
+    const activeDrive = data.current ? data.current.substring(0, 2).toUpperCase() : '';
+    $('dirDrives').innerHTML = drives.map(d =>
+      `<button class="drive-chip ${d.substring(0,2).toUpperCase() === activeDrive ? 'active' : ''}" data-path="${esc(d)}">${esc(d)}</button>`
+    ).join('');
+    $('dirDrives').querySelectorAll('.drive-chip').forEach(btn => {
+      btn.addEventListener('click', () => browseDir(btn.dataset.path));
+    });
+
+    // 上一级按钮：盘符根时回到「磁盘列表」
+    $('dirUpBtn').disabled = !data.parent;
+    $('dirUpBtn').textContent = data.parent === '__DRIVES__' ? '← 磁盘列表' : '↑ 上一级';
+    $('dirUpBtn').onclick = () => {
+      if (!data.parent) return;
+      browseDir(data.parent === '__DRIVES__' ? '' : data.parent);
+    };
+
+    // 目录列表
+    let html = '';
+    if (data.parent) {
+      const upPath = data.parent === '__DRIVES__' ? '' : data.parent;
+      const upLabel = data.parent === '__DRIVES__' ? '磁盘列表' : '上一级';
+      html += `<div class="dir-row" data-path="${esc(upPath)}" data-dir="1">📁 <b>..</b> <span class="muted">${upLabel}</span></div>`;
+    }
+    html += data.items.map(i => i.is_dir
+      ? `<div class="dir-row" data-path="${esc(i.path)}" data-dir="1">📁 ${esc(i.name)}</div>`
+      : `<div class="dir-row file">📄 ${esc(i.name)}</div>`
+    ).join('');
+    if (!html) html = '<div class="empty-state">点击上方盘符（如 D:\）进入磁盘</div>';
+    $('dirItems').innerHTML = html;
+    $('dirItems').querySelectorAll('[data-dir="1"]').forEach(row => {
       row.addEventListener('dblclick', () => browseDir(row.dataset.path));
     });
   } catch (e) { toast(e.message, 'err'); }
 }
-$('pickShareDir').addEventListener('click', () => openDirBrowser(p => {
-  $('sPath').value = p;
-  if (!$('sName').value.trim()) $('sName').value = p.split(/[\\/]/).filter(Boolean).pop() || p;
-  $('dirModal').classList.remove('show');
-}));
+
+async function goPath() {
+  const v = $('dirPathInput').value.trim();
+  if (!v) { await browseDir(''); return; }
+  await browseDir(v);
+}
+$('goPathBtn').addEventListener('click', goPath);
+$('dirPathInput').addEventListener('keydown', e => { if (e.key === 'Enter') goPath(); });
+$('pickShareDir').addEventListener('click', () => {
+  const initial = $('sPath').value.trim() || '';
+  openDirBrowser(p => {
+    $('sPath').value = p;
+    if (!$('sName').value.trim()) $('sName').value = p.split(/[\\/]/).filter(Boolean).pop() || p;
+    $('dirModal').classList.remove('show');
+  }, initial);
+});
 $('closeDirModal').addEventListener('click', () => $('dirModal').classList.remove('show'));
 $('cancelDir').addEventListener('click', () => $('dirModal').classList.remove('show'));
 $('chooseDir').addEventListener('click', () => {
-  const p = $('dirPath').dataset.path;
-  if (dirCallback) dirCallback(p);
+  if (!dirCurrentPath) return toast('请先进入一个目录', 'err');
+  if (dirCallback) dirCallback(dirCurrentPath);
   $('dirModal').classList.remove('show');
 });
 

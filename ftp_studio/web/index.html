@@ -198,10 +198,22 @@
 
 <!-- 目录浏览弹窗 -->
 <div class="modal" id="dirModal">
-  <div class="modal-box small">
+  <div class="modal-box">
     <div class="modal-head"><h3>选择目录</h3><button class="icon-btn" id="closeDirModal">✕</button></div>
     <div class="modal-body">
-      <div class="dir-browser"><div class="dir-path" id="dirPath">—</div><div class="dir-items" id="dirItems"></div></div>
+      <div class="dir-browser">
+        <div class="dir-toolbar">
+          <input type="text" id="dirPathInput" placeholder="输入路径后回车，例如 D:\share" spellcheck="false">
+          <button class="btn-ghost" id="goPathBtn">跳转</button>
+        </div>
+        <div class="dir-drives" id="dirDrives"></div>
+        <div class="dir-path-line">
+          <span id="dirPath">—</span>
+          <button class="btn-mini" id="dirUpBtn">↑ 上一级</button>
+        </div>
+        <div class="dir-items" id="dirItems"></div>
+      </div>
+      <div class="dir-tip">单击选中 · 双击进入目录 · 点「选择当前目录」确认</div>
     </div>
     <div class="modal-foot"><button class="btn-ghost" id="cancelDir">取消</button><button class="btn-primary" id="chooseDir">选择当前目录</button></div>
   </div>
