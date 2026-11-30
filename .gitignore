@@ -228,3 +228,6 @@ config.json.tmp
 config.backup-*.json
 testdata/
 
+
+# WorkBuddy 工作记忆
+.workbuddy/
