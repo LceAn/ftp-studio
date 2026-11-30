@@ -84,7 +84,13 @@ def create_app(cfg: AppConfig, manager: FTPManager, bus: EventBus) -> FastAPI:
 
     @app.get("/api/transfers")
     def transfers() -> list[dict[str, Any]]:
-        return manager.snapshot().get("transfers", [])
+        import time
+
+        now = time.time()
+        return [
+            t for t in manager.snapshot().get("transfers", [])
+            if now - t.get("started_at", 0) < 120
+        ]
 
     @app.get("/api/events")
     async def events():

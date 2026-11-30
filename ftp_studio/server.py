@@ -420,6 +420,15 @@ class FTPManager:
         done: bool = False,
     ) -> None:
         """DTP 数据块采样回调，节流后推送给前端。"""
+        # 清理异常断开遗留的僵死记录（客户端断连时 done 可能丢失）
+        now0 = time.time()
+        stale = [
+            k for k, t in self._transfers.items()
+            if now0 - t.get("_last_time", t.get("started_at", 0)) > 120
+        ]
+        for k in stale:
+            self._transfers.pop(k, None)
+
         key = id(handler)
         info = self._transfers.setdefault(
             key,
