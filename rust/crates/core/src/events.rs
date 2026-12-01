@@ -45,6 +45,16 @@ pub enum AppEvent {
         ip: String,
         ok: bool,
     },
+    Logout {
+        user: String,
+    },
+    /// 一次传输完成（libunftp 只在完成后给事件，没有中间进度）。
+    TransferCompleted {
+        direction: Direction,
+        file: String,
+        bytes: u64,
+        user: String,
+    },
     TransferProgress(TransferProgress),
     TransferDone {
         id: u64,
@@ -97,6 +107,14 @@ impl EventBus {
 impl Default for EventBus {
     fn default() -> Self {
         Self::new(256)
+    }
+}
+
+impl std::fmt::Debug for EventBus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EventBus")
+            .field("subscribers", &self.tx.receiver_count())
+            .finish()
     }
 }
 

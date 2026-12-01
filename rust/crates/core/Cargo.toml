@@ -11,3 +11,12 @@ tokio.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+libunftp = "0.25.1"
+unftp-sbe-fs = "0.4.1"
+suppaftp = { version = "13.1.0", features = ["native-tls"] }
+pbkdf2 = "0.13.0"
+sha2 = "0.11.3"
+hmac = "0.13.0"
+hex = "0.4.3"
+async-trait = "0.1.92"
+unftp-core = "0.1.1"

@@ -4,6 +4,8 @@
 
 pub mod config;
 pub mod events;
+pub mod server;
 
 pub use config::AppConfig;
 pub use events::{AppEvent, EventBus};
+pub use server::FtpServer;
