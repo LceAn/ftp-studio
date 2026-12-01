@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use ftp_studio_core::{
-    AppConfig, AppEvent, EventBus, FtpServer,
+    AppConfig, AppEvent, EventBus, FtpServer, RemoteProfile,
+    client,
     events::{LogLevel, ServerState},
 };
-use ftp_studio_ui::AppWindow;
-use slint::ComponentHandle;
+use ftp_studio_ui::{AppWindow, ServerItem};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 /// UI 与后台共享的状态。
 struct AppState {
@@ -25,6 +26,8 @@ struct AppState {
     bytes_in: u64,
     started_at: Option<Instant>,
     last_error: Option<String>,
+    /// 每台远程服务器的连接状态：(文案, 是否成功)
+    profile_status: Vec<(String, bool)>,
 }
 
 impl AppState {
@@ -108,6 +111,7 @@ fn main() -> Result<()> {
         .init();
 
     let path = config_path();
+    let path_shared = Arc::new(path.clone());
     let cfg = AppConfig::load(&path)?;
     tracing::info!(config = %path.display(), "配置已加载");
 
@@ -124,7 +128,7 @@ fn main() -> Result<()> {
     let state = Arc::new(Mutex::new(AppState {
         cfg,
         bus: bus.clone(),
-        rt: rt_handle,
+        rt: rt_handle.clone(),
         server: None,
         running: false,
         endpoint: endpoint.clone(),
@@ -133,11 +137,199 @@ fn main() -> Result<()> {
         bytes_in: 0,
         started_at: None,
         last_error: None,
+        profile_status: Vec::new(),
     }));
 
     let window = AppWindow::new()?;
     window.set_server_endpoint(endpoint.into());
     window.set_server_running(false);
+
+    // ---------- 远程服务器列表 ----------
+    let build_items = |cfg: &AppConfig, status: &[(String, bool)]| -> Vec<ServerItem> {
+        cfg.profiles
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let (text, ok) = status
+                    .get(i)
+                    .cloned()
+                    .unwrap_or_else(|| ("未连接".to_string(), false));
+                ServerItem {
+                    id: p.id.clone().into(),
+                    name: p.name.clone().into(),
+                    address: format!("{}:{}", p.host, p.port).into(),
+                    status: text.into(),
+                    ok,
+                }
+            })
+            .collect()
+    };
+
+    let initial_items = {
+        let s = state.lock().unwrap();
+        build_items(&s.cfg, &s.profile_status)
+    };
+    let servers_model: std::rc::Rc<VecModel<ServerItem>> =
+        std::rc::Rc::new(VecModel::from(initial_items));
+    window.set_servers(ModelRc::from(servers_model.clone()));
+
+    // 测试连接
+    {
+        let state = state.clone();
+        let rt = rt_handle.clone();
+        window.on_test_server(move |idx| {
+            let idx = idx as usize;
+            let profile = {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                let Some(p) = s.cfg.profiles.get(idx).cloned() else {
+                    return;
+                };
+                if s.profile_status.len() <= idx {
+                    s.profile_status.resize(idx + 1, ("未连接".into(), false));
+                }
+                s.profile_status[idx] = ("连接中…".into(), false);
+                p
+            };
+
+            let state2 = state.clone();
+            rt.spawn(async move {
+                let result = client::test_connection(profile).await;
+                let mut s = match state2.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                if s.profile_status.len() <= idx {
+                    s.profile_status.resize(idx + 1, ("未连接".into(), false));
+                }
+                s.profile_status[idx] = match result {
+                    Ok(r) => (format!("已连接 · {}", r.welcome), true),
+                    Err(e) => (format!("失败: {e}"), false),
+                };
+            });
+        });
+    }
+
+    // 删除
+    {
+        let path_rm = Arc::clone(&path_shared);
+        let state = state.clone();
+        let model = servers_model.clone();
+        window.on_remove_server(move |idx| {
+            let idx = idx as usize;
+            let mut s = match state.lock() {
+                Ok(v) => v,
+                Err(_) => return,
+            };
+            if idx >= s.cfg.profiles.len() {
+                return;
+            }
+            s.cfg.profiles.remove(idx);
+            if idx < s.profile_status.len() {
+                s.profile_status.remove(idx);
+            }
+            let _ = s.cfg.save(&path_rm);
+            if idx < model.row_count() {
+                model.remove(idx);
+            }
+        });
+    }
+
+    // 打开添加弹窗
+    {
+        let weak = window.as_weak();
+        window.on_open_add_server(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_form_name("".into());
+                w.set_form_host("".into());
+                w.set_form_user("".into());
+                w.set_form_pass("".into());
+                w.set_form_port("21".into());
+                w.set_show_add_server(true);
+            }
+        });
+    }
+
+    // 取消
+    {
+        let weak = window.as_weak();
+        window.on_cancel_add_server(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_show_add_server(false);
+            }
+        });
+    }
+
+    // 保存新服务器
+    {
+        let path_add = Arc::clone(&path_shared);
+        let state = state.clone();
+        let model = servers_model.clone();
+        let weak = window.as_weak();
+        window.on_submit_add_server(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let name = w.get_form_name().to_string();
+            let host = w.get_form_host().to_string();
+            let user = w.get_form_user().to_string();
+            let pass = w.get_form_pass().to_string();
+            let port = w.get_form_port().to_string().parse::<u16>().unwrap_or(21);
+            if host.trim().is_empty() {
+                return;
+            }
+            let profile = RemoteProfile {
+                id: format!("p{}", std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)),
+                name: if name.trim().is_empty() { host.clone() } else { name },
+                host,
+                port,
+                username: user,
+                password: pass,
+                passive: true,
+            };
+            let mut s = match state.lock() {
+                Ok(v) => v,
+                Err(_) => return,
+            };
+            s.cfg.profiles.push(profile.clone());
+            s.profile_status.push(("未连接".into(), false));
+            let _ = s.cfg.save(&path_add);
+            model.push(ServerItem {
+                id: profile.id.clone().into(),
+                name: profile.name.clone().into(),
+                address: format!("{}:{}", profile.host, profile.port).into(),
+                status: "未连接".into(),
+                ok: false,
+            });
+            w.set_show_add_server(false);
+        });
+    }
+
+    // 编辑暂复用：点编辑时把信息填进弹窗并允许重存为新增（Phase 4 完善）
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_edit_server(move |idx| {
+            let s = match state.lock() {
+                Ok(v) => v,
+                Err(_) => return,
+            };
+            let Some(p) = s.cfg.profiles.get(idx as usize) else {
+                return;
+            };
+            if let Some(w) = weak.upgrade() {
+                w.set_form_name(p.name.clone().into());
+                w.set_form_host(p.host.clone().into());
+                w.set_form_user(p.username.clone().into());
+                w.set_form_pass(p.password.clone().into());
+                w.set_form_port(p.port.to_string().into());
+                w.set_show_add_server(true);
+            }
+        });
+    }
 
     #[cfg(windows)]
     {

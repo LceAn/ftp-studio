@@ -159,9 +159,9 @@ impl Default for UiSettings {
     }
 }
 
-/// 远程 FTP 服务器档案（Phase 3 使用）。
+/// 远程 FTP 服务器档案（连接其他机器的 FTP）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Profile {
+pub struct RemoteProfile {
     pub id: String,
     pub name: String,
     pub host: String,
@@ -169,13 +169,11 @@ pub struct Profile {
     pub port: u16,
     #[serde(default)]
     pub username: String,
-    /// 只存引用，真实密码进系统凭据管理器。
+    /// 明文密码，保存在用户自己的配置目录。后续接入系统凭据管理器。
     #[serde(default)]
-    pub credential_ref: String,
-    #[serde(default)]
+    pub password: String,
+    #[serde(default = "default_true")]
     pub passive: bool,
-    #[serde(default)]
-    pub tls: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,7 +189,7 @@ pub struct AppConfig {
     #[serde(default)]
     pub shares: Vec<Share>,
     #[serde(default)]
-    pub profiles: Vec<Profile>,
+    pub profiles: Vec<RemoteProfile>,
 }
 
 fn default_version() -> u32 {

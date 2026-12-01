@@ -48,7 +48,7 @@ fn build_config(root: &PathBuf, port: u16) -> AppConfig {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn server_allows_login_list_and_transfer() {
     let root = temp_root("basic");
     let cfg = build_config(&root, 22121);
@@ -90,7 +90,7 @@ async fn server_allows_login_list_and_transfer() {
     assert_eq!(result.2, b"hello from ftp studio");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn server_rejects_wrong_password() {
     let root = temp_root("badpass");
     let cfg = build_config(&root, 22122);
@@ -113,7 +113,7 @@ async fn server_rejects_wrong_password() {
     assert!(result, "错误密码应被拒绝");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn server_rejects_unknown_user() {
     let root = temp_root("baduser");
     let cfg = build_config(&root, 22123);
