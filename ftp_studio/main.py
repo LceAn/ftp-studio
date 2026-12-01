@@ -124,10 +124,11 @@ def _run_native_app(url: str, manager: FTPManager, server: uvicorn.Server, engin
         _wait_forever()
         return
 
+    # 用独立 profile，避免 Edge 把 URL 交给已有实例后自己退出
     profile = os.path.join(
         os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
         "FTP Studio",
-        "browser-profile",
+        f"profile-{os.getpid()}",
     )
     os.makedirs(profile, exist_ok=True)
     args = [
@@ -148,12 +149,74 @@ def _run_native_app(url: str, manager: FTPManager, server: uvicorn.Server, engin
 
     print(f"\n  FTP Studio 桌面窗口已启动: {url}\n  关闭窗口即可退出\n")
     try:
-        proc.wait()
+        _wait_for_app_window(proc)
     except KeyboardInterrupt:
         pass
     finally:
         manager.stop()
         server.should_exit = True
+
+
+def _wait_for_app_window(proc: subprocess.Popen) -> None:
+    """等桌面窗口关闭。
+
+    Edge/Chrome 在 Windows 上常会 fork 后立即退出父进程，导致 proc.wait()
+    提前返回、整个应用被关掉。这里改为轮询窗口是否还在，窗口消失才退出。
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    hwnd_found = None
+
+    # 等窗口出现（最多 15 秒），之后等它消失
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        hwnd_found = _find_window_by_title("FTP Studio")
+        if hwnd_found:
+            break
+        if proc.poll() is not None and time.time() > deadline - 10:
+            # 进程退了且窗口没出现，可能启动失败
+            break
+        time.sleep(0.3)
+
+    if not hwnd_found:
+        # 没找到窗口，退化为等进程
+        try:
+            proc.wait()
+        except KeyboardInterrupt:
+            pass
+        return
+
+    while True:
+        if not user32.IsWindow(hwnd_found) or not user32.IsWindowVisible(hwnd_found):
+            break
+        time.sleep(0.5)
+
+
+def _find_window_by_title(title: str) -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    found: list[int] = []
+
+    def cb(hwnd, _lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length == 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        if buf.value == title:
+            found.append(hwnd)
+            return False
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    return found[0] if found else None
 
 
 def _run_pywebview(url: str, manager: FTPManager, server: uvicorn.Server) -> None:

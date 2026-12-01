@@ -548,7 +548,7 @@ $('saveSettings').addEventListener('click', async () => {
   const payload = {
     server: {
       host: $('setHost').value.trim() || '0.0.0.0',
-      port: parseInt($('setPort').value) || 2121,
+      port: parseInt($('setPort').value) || 21,
       passive_ports: $('setPassive').value.trim(),
       max_connections: parseInt($('setMaxConn').value) || 0,
       max_connections_per_ip: parseInt($('setMaxPerIp').value) || 0,

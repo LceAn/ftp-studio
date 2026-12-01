@@ -72,7 +72,7 @@ class User(BaseModel):
 
 class ServerSettings(BaseModel):
     host: str = "0.0.0.0"
-    port: int = Field(default=2121, ge=1, le=65535)
+    port: int = Field(default=21, ge=1, le=65535)
     passive_ports: str = ""
     max_connections: int = Field(default=0, ge=0)
     max_connections_per_ip: int = Field(default=0, ge=0)
