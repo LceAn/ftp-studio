@@ -1,0 +1,24 @@
+[package]
+name = "ftp-studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ftp-studio"
+path = "src/main.rs"
+
+[dependencies]
+ftp-studio-core = { path = "../crates/core" }
+ftp-studio-ui = { path = "../crates/ui" }
+slint.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+] }

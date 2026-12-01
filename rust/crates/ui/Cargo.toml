@@ -1,0 +1,14 @@
+[package]
+name = "ftp-studio-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ftp-studio-core = { path = "../core" }
+slint.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+slint-build = "1.13"

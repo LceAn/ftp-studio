@@ -1,6 +1,12 @@
 # FTP Studio
 
-一个现代桌面 FTP 服务器：Python 后端 + WebView 界面，带实时连接监控、日志流和可视化配置。
+一个现代桌面 FTP 服务器与统一管理平台。
+
+> **两个版本并存**
+> - **1.x（当前可用）**：Python + Web UI，功能完整，见下方文档。代码在仓库根目录。
+> - **2.x（开发中）**：Rust + Slint 原生桌面端，目标是从「FTP 服务器」升级为「FTP 统一管理平台」（本地服务端 + 远程服务器管理 + 客户端文件管理器）。代码在 [`rust/`](rust/)，设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+>
+> 2.x 目前是 Phase 1 骨架（原生窗口、主题系统、配置模型），尚未替代 1.x。日常使用请继续用 1.x。
 
 > 从 `ftpServer_nuitka` 那套 tkinter + pyftpdlib 的小工具重写而来。设计取舍见 [docs/CAPABILITIES.md](docs/CAPABILITIES.md)。
 
