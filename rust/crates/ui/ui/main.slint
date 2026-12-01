@@ -1,110 +1,209 @@
-// FTP Studio 2.0 - 主界面
-// 设计目标：深色、克制、有层次。用原生渲染做出接近现代 Web 的质感。
+// FTP Studio 2.0 — 主界面
+//
+// 排版策略：卡片内部一律绝对定位（x/y/width/height），不用嵌套布局。
+// 原因：Slint 的 Layout 在多层嵌套时对 stretch / alignment 的分配不符合直觉，
+// 会出现内容隐式居中、标题与右侧标签重叠等问题。绝对定位虽然啰嗦，但可控。
 
-import { VerticalBox, HorizontalBox, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 
 // ---------- 设计 token ----------
 global Theme {
-    out property <color> bg: #080b11;
+    out property <color> bg: #0a0d13;
     out property <color> bg-soft: #0e131c;
-    out property <color> panel: #121926;
-    out property <color> panel-2: #172031;
-    out property <color> line: #233047;
-    out property <color> text: #e6edf7;
-    out property <color> muted: #8293ad;
+    out property <color> panel: #131b28;
+    out property <color> panel-2: #1a2435;
+    out property <color> line: #243146;
+    out property <color> text: #e8eef8;
+    out property <color> muted: #7f90a8;
+    out property <color> dim: #566578;
     out property <color> accent: #4dd4c8;
     out property <color> accent-2: #3b9dff;
     out property <color> green: #4ade80;
     out property <color> orange: #fbbf24;
     out property <color> purple: #a78bfa;
     out property <color> red: #f87171;
-    out property <length> radius: 14px;
-    out property <length> gap: 16px;
+    out property <length> radius: 12px;
+    out property <length> pad: 26px;
 }
 
-// ---------- 小组件 ----------
+// ---------- 导航项 ----------
 component NavItem inherits Rectangle {
     in property <string> label;
     in property <string> icon;
     in property <bool> active: false;
     callback clicked();
 
-    height: 42px;
-    border-radius: 10px;
+    height: 40px;
+    border-radius: 8px;
     background: active ? Theme.panel-2 : transparent;
 
-    HorizontalLayout {
-        padding-left: 13px;
-        padding-right: 13px;
-        spacing: 12px;
-        alignment: center;
-
-        Text {
-            text: icon;
-            color: active ? Theme.accent : Theme.muted;
-            font-size: 15px;
-            font-family: "Segoe MDL2 Assets";
-            width: 20px;
-            horizontal-alignment: center;
-        }
-        Text {
-            text: label;
-            color: active ? Theme.text : Theme.muted;
-            font-size: 13.5px;
-            font-weight: active ? 600 : 400;
-            vertical-alignment: center;
-        }
+    Text {
+        x: 12px;
+        y: (parent.height - 18px) / 2;
+        width: 18px;
+        height: 18px;
+        text: icon;
+        color: active ? Theme.accent : Theme.dim;
+        font-size: 14px;
+        font-family: "Segoe MDL2 Assets";
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 40px;
+        y: 0;
+        width: parent.width - 52px;
+        height: parent.height;
+        text: label;
+        color: active ? Theme.text : Theme.muted;
+        font-size: 13px;
+        font-weight: active ? 600 : 400;
+        horizontal-alignment: left;
+        vertical-alignment: center;
     }
 
     states [
-        hover when mouse-area.has-hover && !active: {
-            background: Theme.panel;
-        }
+        hover when touch.has-hover && !active: { background: Theme.panel; }
     ]
+    animate background { duration: 130ms; easing: ease-out; }
 
-    animate background { duration: 140ms; easing: ease-out; }
-
-    mouse-area := TouchArea {
-        clicked => { root.clicked(); }
-    }
+    touch := TouchArea { clicked => { root.clicked(); } }
 }
 
+// ---------- KPI 卡片 ----------
 component KpiCard inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <string> icon;
-    in property <color> icon-color;
+    in property <color> tint;
 
     border-radius: Theme.radius;
     background: Theme.panel;
     border-width: 1px;
     border-color: Theme.line;
-    min-height: 92px;
+    height: 88px;
+    horizontal-stretch: 1;
 
-    HorizontalLayout {
-        padding: 18px;
-        spacing: 14px;
-        alignment: center;
-
-        Rectangle {
-            width: 42px;
-            height: 42px;
-            border-radius: 11px;
-            background: icon-color.transparentize(0.88);
-            Text {
-                text: icon;
-                color: icon-color;
-                font-size: 18px;
-                font-family: "Segoe MDL2 Assets";
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+    // 图标块
+    Rectangle {
+        x: 18px;
+        y: (parent.height - 40px) / 2;
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        background: tint.transparentize(0.88);
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: icon;
+            color: tint;
+            font-size: 16px;
+            font-family: "Segoe MDL2 Assets";
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
-        VerticalLayout {
-            spacing: 4px;
-            alignment: center;
-            Text { text: label; color: Theme.muted; font-size: 11.5px; }
-            Text { text: value; color: Theme.text; font-size: 21px; font-weight: 650; }
+    }
+
+    // 标签
+    Text {
+        x: 71px;
+        y: 24px;
+        width: parent.width - 89px;
+        height: 14px;
+        text: label;
+        color: Theme.muted;
+        font-size: 11px;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+
+    // 数值
+    Text {
+        x: 71px;
+        y: 40px;
+        width: parent.width - 89px;
+        height: 28px;
+        text: value;
+        color: Theme.text;
+        font-size: 20px;
+        font-weight: 650;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+}
+
+// ---------- Hero 卡片 ----------
+component HeroCard inherits Rectangle {
+    in property <bool> running: false;
+    in property <string> endpoint;
+    in property <string> uptime;
+
+    height: 132px;
+    border-radius: Theme.radius;
+    background: @linear-gradient(115deg, Theme.panel, Theme.panel-2);
+    border-width: 1px;
+    border-color: Theme.line;
+
+    // 小标题
+    Text {
+        x: 26px;
+        y: 30px;
+        width: 320px;
+        height: 14px;
+        text: "服务器状态";
+        color: Theme.dim;
+        font-size: 10px;
+        letter-spacing: 1.3px;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+    // 主状态
+    Text {
+        x: 26px;
+        y: 46px;
+        width: 420px;
+        height: 42px;
+        text: root.running ? "运行中" : "已停止";
+        color: Theme.text;
+        font-size: 28px;
+        font-weight: 700;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+    // 说明
+    Text {
+        x: 26px;
+        y: 92px;
+        width: 420px;
+        height: 18px;
+        text: root.running
+            ? "监听 " + root.endpoint + " · 已服务 " + root.uptime
+            : "点击左下角「启动服务」开始";
+        color: Theme.muted;
+        font-size: 12px;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+
+    // 状态圆环
+    Rectangle {
+        x: parent.width - 26px - 84px;
+        y: (parent.height - 84px) / 2;
+        width: 84px;
+        height: 84px;
+        border-radius: 42px;
+        border-width: 5px;
+        border-color: root.running ? Theme.green.transparentize(0.74) : Theme.line;
+        background: transparent;
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.running ? "ON" : "OFF";
+            color: root.running ? Theme.green : Theme.dim;
+            font-size: 13px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 }
@@ -112,8 +211,8 @@ component KpiCard inherits Rectangle {
 // ---------- 主窗口 ----------
 export component AppWindow inherits Window {
     title: "FTP Studio";
-    width: 1280px;
-    height: 860px;
+    preferred-width: 1280px;
+    preferred-height: 860px;
     background: Theme.bg;
     default-font-family: "Segoe UI";
 
@@ -127,326 +226,292 @@ export component AppWindow inherits Window {
     callback toggle-server();
 
     HorizontalLayout {
-        // ===== 侧边栏 =====
+        spacing: 0;
+
+        // ===================== 侧边栏 =====================
         Rectangle {
             width: 232px;
             background: Theme.bg-soft;
             border-width: 1px;
             border-color: Theme.line;
 
+            // 品牌 logo
+            Rectangle {
+                x: 14px;
+                y: 22px;
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: @linear-gradient(135deg, Theme.accent, Theme.accent-2);
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "FS";
+                    color: #05141a;
+                    font-size: 13px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                x: 61px;
+                y: 24px;
+                width: 150px;
+                height: 18px;
+                text: "FTP Studio";
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 650;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 61px;
+                y: 41px;
+                width: 150px;
+                height: 12px;
+                text: "SERVER CONSOLE";
+                color: Theme.dim;
+                font-size: 8.5px;
+                letter-spacing: 1.1px;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+            }
+
+            // 导航
             VerticalLayout {
-                padding-top: 20px;
-                padding-bottom: 20px;
-                padding-left: 14px;
-                padding-right: 14px;
+                x: 14px;
+                y: 80px;
+                width: parent.width - 28px;
+                spacing: 2px;
 
-                // 品牌
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-bottom: 26px;
-                    spacing: 11px;
-                    alignment: center;
+                NavItem { icon: "\u{E80F}"; label: "概览"; active: root.current-page == 0; clicked => { root.current-page = 0; } }
+                NavItem { icon: "\u{E968}"; label: "服务器"; active: root.current-page == 1; clicked => { root.current-page = 1; } }
+                NavItem { icon: "\u{E8B7}"; label: "共享目录"; active: root.current-page == 2; clicked => { root.current-page = 2; } }
+                NavItem { icon: "\u{E77B}"; label: "账号"; active: root.current-page == 3; clicked => { root.current-page = 3; } }
+                NavItem { icon: "\u{E8FD}"; label: "日志"; active: root.current-page == 4; clicked => { root.current-page = 4; } }
+                NavItem { icon: "\u{E713}"; label: "设置"; active: root.current-page == 5; clicked => { root.current-page = 5; } }
+            }
 
+            // 底部状态
+            Rectangle {
+                x: 18px;
+                y: parent.height - 92px;
+                width: 7px;
+                height: 7px;
+                border-radius: 4px;
+                background: root.server-running ? Theme.green : Theme.dim;
+            }
+            Text {
+                x: 33px;
+                y: parent.height - 101px;
+                width: 140px;
+                height: 24px;
+                text: root.server-running ? "运行中" : "未运行";
+                color: Theme.muted;
+                font-size: 11.5px;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+            }
+
+            // 启停按钮
+            Rectangle {
+                x: 14px;
+                y: parent.height - 62px;
+                width: parent.width - 28px;
+                height: 38px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: root.server-running
+                    ? Theme.red.transparentize(0.72)
+                    : Theme.accent.transparentize(0.72);
+                background: root.server-running
+                    ? Theme.red.transparentize(0.93)
+                    : Theme.accent.transparentize(0.93);
+
+                Text {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.server-running ? "\u{E71A}    停止服务" : "\u{E768}    启动服务";
+                    color: root.server-running ? Theme.red : Theme.accent;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    font-family: "Segoe MDL2 Assets";
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                states [
+                    hover when power.has-hover: {
+                        background: root.server-running
+                            ? Theme.red.transparentize(0.86)
+                            : Theme.accent.transparentize(0.86);
+                    }
+                ]
+                animate background { duration: 130ms; }
+
+                power := TouchArea { clicked => { root.toggle-server(); } }
+            }
+        }
+
+        // ===================== 主区域 =====================
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.bg;
+
+            // 顶栏
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: 76px;
+                background: Theme.bg;
+                border-width: 1px;
+                border-color: Theme.line;
+
+                Text {
+                    x: Theme.pad;
+                    y: 24px;
+                    width: parent.width - 52px;
+                    height: 24px;
+                    text: root.current-page == 0 ? "概览"
+                        : root.current-page == 1 ? "服务器"
+                        : root.current-page == 2 ? "共享目录"
+                        : root.current-page == 3 ? "账号"
+                        : root.current-page == 4 ? "日志"
+                        : "设置";
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 650;
+                    horizontal-alignment: left;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: Theme.pad;
+                    y: 46px;
+                    width: parent.width - 52px;
+                    height: 16px;
+                    text: root.current-page == 0 ? "服务器实时状态与传输统计"
+                        : root.current-page == 1 ? "本地服务与远程连接"
+                        : root.current-page == 2 ? "以目录为主体分配账号与权限"
+                        : root.current-page == 3 ? "管理登录账号"
+                        : root.current-page == 4 ? "实时事件流"
+                        : "服务器参数";
+                    color: Theme.muted;
+                    font-size: 11.5px;
+                    horizontal-alignment: left;
+                    vertical-alignment: center;
+                }
+            }
+
+            // 内容区
+            ScrollView {
+                x: 0;
+                y: 76px;
+                width: parent.width;
+                height: parent.height - 76px;
+
+                VerticalLayout {
+                    padding-left: Theme.pad;
+                    padding-right: Theme.pad;
+                    padding-top: 22px;
+                    padding-bottom: 22px;
+                    spacing: 14px;
+
+                    HeroCard {
+                        running: root.server-running;
+                        endpoint: root.server-endpoint;
+                        uptime: root.uptime;
+                    }
+
+                    // KPI 行：用显式宽度的子容器等分
+                    HorizontalLayout {
+                        height: 88px;
+                        spacing: 12px;
+
+                        KpiCard {
+                            label: "活动连接";
+                            value: root.connections;
+                            icon: "\u{E8AB}";
+                            tint: Theme.accent;
+                        }
+                        KpiCard {
+                            label: "累计下载";
+                            value: root.bytes-out;
+                            icon: "\u{E896}";
+                            tint: Theme.green;
+                        }
+                        KpiCard {
+                            label: "累计上传";
+                            value: root.bytes-in;
+                            icon: "\u{E898}";
+                            tint: Theme.purple;
+                        }
+                        KpiCard {
+                            label: "运行时间";
+                            value: root.uptime;
+                            icon: "\u{E823}";
+                            tint: Theme.orange;
+                        }
+                    }
+
+                    // 实时传输
                     Rectangle {
-                        width: 38px;
-                        height: 38px;
-                        border-radius: 11px;
-                        background: @linear-gradient(135deg, Theme.accent, Theme.accent-2);
-                        drop-shadow-blur: 18px;
-                        drop-shadow-color: Theme.accent.transparentize(0.78);
-                        drop-shadow-offset-y: 6px;
+                        height: 148px;
+                        border-radius: Theme.radius;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
                         Text {
-                            text: "FS";
-                            color: #06121a;
-                            font-size: 14px;
-                            font-weight: 800;
-                            horizontal-alignment: center;
+                            x: 20px;
+                            y: 16px;
+                            width: 160px;
+                            height: 20px;
+                            text: "实时传输";
+                            color: Theme.text;
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            horizontal-alignment: left;
                             vertical-alignment: center;
                         }
-                    }
-                    VerticalLayout {
-                        spacing: 2px;
-                        alignment: center;
-                        Text { text: "FTP Studio"; color: Theme.text; font-size: 15px; font-weight: 650; }
-                        Text { text: "SERVER CONSOLE"; color: Theme.muted; font-size: 9px; letter-spacing: 1.2px; }
-                    }
-                }
-
-                // 导航
-                NavItem {
-                    icon: "\u{E80F}";
-                    label: "概览";
-                    active: root.current-page == 0;
-                    clicked => { root.current-page = 0; }
-                }
-                NavItem {
-                    icon: "\u{E968}";
-                    label: "服务器";
-                    active: root.current-page == 1;
-                    clicked => { root.current-page = 1; }
-                }
-                NavItem {
-                    icon: "\u{E8B7}";
-                    label: "共享目录";
-                    active: root.current-page == 2;
-                    clicked => { root.current-page = 2; }
-                }
-                NavItem {
-                    icon: "\u{E77B}";
-                    label: "账号";
-                    active: root.current-page == 3;
-                    clicked => { root.current-page = 3; }
-                }
-                NavItem {
-                    icon: "\u{E8FD}";
-                    label: "日志";
-                    active: root.current-page == 4;
-                    clicked => { root.current-page = 4; }
-                }
-                NavItem {
-                    icon: "\u{E713}";
-                    label: "设置";
-                    active: root.current-page == 5;
-                    clicked => { root.current-page = 5; }
-                }
-
-                // 弹性空隙
-                VerticalLayout { }
-
-                // 底部状态 + 启停
-                VerticalLayout {
-                    spacing: 12px;
-
-                    HorizontalLayout {
-                        padding-left: 4px;
-                        spacing: 8px;
-                        alignment: center;
-                        Rectangle {
-                            width: 8px;
-                            height: 8px;
-                            border-radius: 4px;
-                            background: root.server-running ? Theme.green : #64748b;
-                            drop-shadow-blur: root.server-running ? 10px : 0px;
-                            drop-shadow-color: Theme.green;
-                        }
                         Text {
-                            text: root.server-running ? "运行中" : "未运行";
-                            color: Theme.muted;
-                            font-size: 12px;
+                            x: parent.width - 140px;
+                            y: 16px;
+                            width: 120px;
+                            height: 20px;
+                            text: "0 个进行中";
+                            color: Theme.dim;
+                            font-size: 10.5px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
                         }
-                    }
-
-                    Rectangle {
-                        height: 40px;
-                        border-radius: 10px;
-                        border-width: 1px;
-                        border-color: root.server-running
-                            ? Theme.red.transparentize(0.7)
-                            : Theme.accent.transparentize(0.7);
-                        background: root.server-running
-                            ? Theme.red.transparentize(0.92)
-                            : Theme.accent.transparentize(0.92);
 
                         Text {
-                            text: root.server-running ? "\u{E71A}   停止服务" : "\u{E768}   启动服务";
-                            color: root.server-running ? Theme.red : Theme.accent;
-                            font-size: 13px;
-                            font-weight: 600;
+                            x: (parent.width - 30px) / 2;
+                            y: 52px;
+                            width: 30px;
+                            height: 30px;
+                            text: "\u{E896}";
+                            color: Theme.dim;
+                            font-size: 22px;
                             font-family: "Segoe MDL2 Assets";
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
-
-                        states [
-                            hover when power-touch.has-hover: {
-                                background: root.server-running
-                                    ? Theme.red.transparentize(0.84)
-                                    : Theme.accent.transparentize(0.84);
-                            }
-                        ]
-                        animate background { duration: 140ms; }
-
-                        power-touch := TouchArea {
-                            clicked => { root.toggle-server(); }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ===== 主区域 =====
-        Rectangle {
-            background: Theme.bg;
-
-            VerticalLayout {
-                // 顶栏
-                Rectangle {
-                    height: 78px;
-                    border-width: 1px;
-                    border-color: Theme.line;
-                    background: Theme.bg;
-
-                    VerticalLayout {
-                        x: 30px;
-                        width: parent.width - 60px;
-                        height: parent.height;
-                        spacing: 3px;
-                        alignment: center;
-                        VerticalLayout {
-                            spacing: 3px;
-                            alignment: start;
-                            Text {
-                                text: root.current-page == 0 ? "概览"
-                                    : root.current-page == 1 ? "服务器"
-                                    : root.current-page == 2 ? "共享目录"
-                                    : root.current-page == 3 ? "账号"
-                                    : root.current-page == 4 ? "日志"
-                                    : "设置";
-                                color: Theme.text;
-                                font-size: 19px;
-                                font-weight: 650;
-                                horizontal-alignment: left;
-                            }
-                            Text {
-                                text: root.current-page == 0 ? "服务器实时状态与传输统计"
-                                    : root.current-page == 1 ? "本地服务与远程连接"
-                                    : root.current-page == 2 ? "以目录为主体分配账号与权限"
-                                    : root.current-page == 3 ? "管理登录账号"
-                                    : root.current-page == 4 ? "实时事件流"
-                                    : "服务器参数";
-                                color: Theme.muted;
-                                font-size: 12px;
-                                horizontal-alignment: left;
-                            }
-                        }
-                    }
-                }
-
-                // 内容区
-                ScrollView {
-                    VerticalLayout {
-                        padding-top: 26px;
-                        padding-bottom: 26px;
-                        padding-left: 30px;
-                        padding-right: 30px;
-                        spacing: 16px;
-
-                        // Hero
-                        Rectangle {
-                            border-radius: Theme.radius;
-                            background: @linear-gradient(120deg, Theme.panel, Theme.panel-2);
-                            border-width: 1px;
-                            border-color: Theme.line;
-                            height: 132px;
-
-                            HorizontalLayout {
-                                padding-top: 26px;
-                                padding-bottom: 26px;
-                                padding-left: 30px;
-                                padding-right: 30px;
-                                alignment: center;
-
-                                VerticalLayout {
-                                    spacing: 8px;
-                                    alignment: center;
-                                    Text { text: "服务器状态"; color: Theme.muted; font-size: 11px; letter-spacing: 1.4px; }
-                                    Text {
-                                        text: root.server-running ? "运行中" : "已停止";
-                                        color: Theme.text;
-                                        font-size: 30px;
-                                        font-weight: 700;
-                                    }
-                                    Text {
-                                        text: root.server-running
-                                            ? "监听 " + root.server-endpoint + " · 已服务 " + root.uptime
-                                            : "点击左下角「启动服务」开始";
-                                        color: Theme.muted;
-                                        font-size: 12.5px;
-                                    }
-                                }
-                                HorizontalLayout { }
-                                Rectangle {
-                                    width: 96px;
-                                    height: 96px;
-                                    border-radius: 48px;
-                                    border-width: 6px;
-                                    border-color: root.server-running
-                                        ? Theme.green.transparentize(0.75)
-                                        : Theme.line;
-                                    background: transparent;
-                                    Text {
-                                        text: root.server-running ? "ON" : "OFF";
-                                        color: root.server-running ? Theme.green : Theme.muted;
-                                        font-size: 15px;
-                                        font-weight: 700;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                        }
-
-                        // KPI
-                        HorizontalLayout {
-                            spacing: 14px;
-                            KpiCard {
-                                label: "活动连接";
-                                value: root.connections;
-                                icon: "\u{E8AB}";
-                                icon-color: Theme.accent;
-                                horizontal-stretch: 1;
-                            }
-                            KpiCard {
-                                label: "累计下载";
-                                value: root.bytes-out;
-                                icon: "\u{E896}";
-                                icon-color: Theme.green;
-                                horizontal-stretch: 1;
-                            }
-                            KpiCard {
-                                label: "累计上传";
-                                value: root.bytes-in;
-                                icon: "\u{E898}";
-                                icon-color: Theme.purple;
-                                horizontal-stretch: 1;
-                            }
-                            KpiCard {
-                                label: "运行时间";
-                                value: root.uptime;
-                                icon: "\u{E823}";
-                                icon-color: Theme.orange;
-                                horizontal-stretch: 1;
-                            }
-                        }
-
-                        // 实时传输占位
-                        Rectangle {
-                            border-radius: Theme.radius;
-                            background: Theme.panel;
-                            border-width: 1px;
-                            border-color: Theme.line;
-                            height: 180px;
-
-                            VerticalLayout {
-                                padding-top: 18px;
-                                padding-bottom: 18px;
-                                padding-left: 20px;
-                                padding-right: 20px;
-                                spacing: 10px;
-                                Text {
-                                    text: "实时传输";
-                                    color: Theme.text;
-                                    font-size: 14px;
-                                    font-weight: 600;
-                                }
-                                Text {
-                                    text: "上传或下载文件时，这里会显示进度条和速度";
-                                    color: Theme.muted;
-                                    font-size: 12.5px;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: center;
-                                }
-                            }
+                        Text {
+                            x: 0;
+                            y: 88px;
+                            width: parent.width;
+                            height: 18px;
+                            text: "暂无传输任务";
+                            color: Theme.dim;
+                            font-size: 11.5px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
                         }
                     }
                 }
