@@ -484,6 +484,15 @@ export component AppWindow inherits Window {
     callback toggle-user(int);
     callback remove-share(int);
     callback toggle-share(int);
+    in-out property <string> set-host: "";
+    in-out property <string> set-port: "";
+    in-out property <string> set-passive: "";
+    in-out property <string> set-timeout: "";
+    in-out property <string> set-banner: "";
+    in-out property <string> config-location: "";
+    callback save-settings();
+    in-out property <[string]> logs: [];
+    callback clear-logs();
     in-out property <bool> show-add-server: false;
     in-out property <string> form-name: "";
     in-out property <string> form-host: "";
@@ -603,18 +612,27 @@ export component AppWindow inherits Window {
                     ? Theme.red.transparentize(0.93)
                     : Theme.accent.transparentize(0.93);
 
-                Text {
+                HorizontalLayout {
                     x: 0;
                     y: 0;
                     width: parent.width;
                     height: parent.height;
-                    text: root.server-running ? "\u{E71A}    停止服务" : "\u{E768}    启动服务";
-                    color: root.server-running ? Theme.red : Theme.accent;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    font-family: "Segoe MDL2 Assets";
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                    alignment: center;
+                    spacing: 8px;
+
+                    Text {
+                        text: root.server-running ? "\u{25A0}" : "\u{25B6}";
+                        color: root.server-running ? Theme.red : Theme.accent;
+                        font-size: 9px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.server-running ? "停止服务" : "启动服务";
+                        color: root.server-running ? Theme.red : Theme.accent;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
                 }
 
                 states [
@@ -1068,6 +1086,181 @@ export component AppWindow inherits Window {
                             color: Theme.dim; font-size: 11px;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
+                    }
+                }
+            }
+
+            // 内容区：设置
+            ScrollView {
+                x: 0;
+                y: 76px;
+                width: parent.width;
+                height: parent.height - 76px;
+                visible: root.current-page == 5;
+
+                VerticalLayout {
+                    padding-left: Theme.pad;
+                    padding-right: Theme.pad;
+                    padding-top: 22px;
+                    padding-bottom: 22px;
+                    spacing: 12px;
+
+                    Rectangle {
+                        height: 452px;
+                        border-radius: Theme.radius;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        Text {
+                            x: 22px; y: 18px; width: 300px; height: 20px;
+                            text: "服务器参数";
+                            color: Theme.text; font-size: 13.5px; font-weight: 600;
+                            horizontal-alignment: left; vertical-alignment: center;
+                        }
+                        Text {
+                            x: 22px; y: 38px; width: 420px; height: 16px;
+                            text: "修改后保存，服务会自动按新参数重启";
+                            color: Theme.muted; font-size: 11px;
+                            horizontal-alignment: left; vertical-alignment: center;
+                        }
+
+                        // 监听地址
+                        Text { x: 22px; y: 76px; width: 110px; height: 34px; text: "监听地址"; color: Theme.muted; font-size: 11.5px; horizontal-alignment: left; vertical-alignment: center; }
+                        Rectangle {
+                            x: 140px; y: 76px; width: parent.width - 162px; height: 34px;
+                            border-radius: 8px; background: Theme.bg-soft; border-width: 1px; border-color: Theme.line;
+                            TextInput { x: 10px; y: 0; width: parent.width - 20px; height: parent.height; text <=> root.set-host; color: Theme.text; font-size: 12.5px; vertical-alignment: center; }
+                        }
+
+                        // 端口
+                        Text { x: 22px; y: 122px; width: 110px; height: 34px; text: "端口"; color: Theme.muted; font-size: 11.5px; horizontal-alignment: left; vertical-alignment: center; }
+                        Rectangle {
+                            x: 140px; y: 122px; width: parent.width - 162px; height: 34px;
+                            border-radius: 8px; background: Theme.bg-soft; border-width: 1px; border-color: Theme.line;
+                            TextInput { x: 10px; y: 0; width: parent.width - 20px; height: parent.height; text <=> root.set-port; color: Theme.text; font-size: 12.5px; vertical-alignment: center; }
+                        }
+
+                        // 被动端口段
+                        Text { x: 22px; y: 168px; width: 110px; height: 34px; text: "被动端口段"; color: Theme.muted; font-size: 11.5px; horizontal-alignment: left; vertical-alignment: center; }
+                        Rectangle {
+                            x: 140px; y: 168px; width: parent.width - 162px; height: 34px;
+                            border-radius: 8px; background: Theme.bg-soft; border-width: 1px; border-color: Theme.line;
+                            TextInput { x: 10px; y: 0; width: parent.width - 20px; height: parent.height; text <=> root.set-passive; color: Theme.text; font-size: 12.5px; vertical-alignment: center; }
+                        }
+
+                        // 空闲超时
+                        Text { x: 22px; y: 214px; width: 110px; height: 34px; text: "空闲超时(秒)"; color: Theme.muted; font-size: 11.5px; horizontal-alignment: left; vertical-alignment: center; }
+                        Rectangle {
+                            x: 140px; y: 214px; width: parent.width - 162px; height: 34px;
+                            border-radius: 8px; background: Theme.bg-soft; border-width: 1px; border-color: Theme.line;
+                            TextInput { x: 10px; y: 0; width: parent.width - 20px; height: parent.height; text <=> root.set-timeout; color: Theme.text; font-size: 12.5px; vertical-alignment: center; }
+                        }
+
+                        // 欢迎语
+                        Text { x: 22px; y: 260px; width: 110px; height: 34px; text: "欢迎语"; color: Theme.muted; font-size: 11.5px; horizontal-alignment: left; vertical-alignment: center; }
+                        Rectangle {
+                            x: 140px; y: 260px; width: parent.width - 162px; height: 34px;
+                            border-radius: 8px; background: Theme.bg-soft; border-width: 1px; border-color: Theme.line;
+                            TextInput { x: 10px; y: 0; width: parent.width - 20px; height: parent.height; text <=> root.set-banner; color: Theme.text; font-size: 12.5px; vertical-alignment: center; }
+                        }
+
+                        // 配置文件位置
+                        Text { x: 22px; y: 312px; width: 110px; height: 34px; text: "配置文件"; color: Theme.dim; font-size: 11px; horizontal-alignment: left; vertical-alignment: center; }
+                        Text {
+                            x: 140px; y: 312px; width: parent.width - 162px; height: 34px;
+                            text: root.config-location;
+                            color: Theme.dim; font-size: 10.5px; font-family: "Consolas";
+                            horizontal-alignment: left; vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        // 保存
+                        Rectangle {
+                            x: parent.width - 128px; y: 372px; width: 106px; height: 38px;
+                            border-radius: 8px; background: Theme.accent;
+                            Text { width: parent.width; height: parent.height; text: "保存并重启"; color: #05141a; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
+                            states [ hover when sv.has-hover: { background: Theme.accent.transparentize(0.15); } ]
+                            animate background { duration: 120ms; }
+                            sv := TouchArea { clicked => { root.save-settings(); } }
+                        }
+                    }
+                }
+            }
+
+            // 内容区：日志
+            ScrollView {
+                x: 0;
+                y: 76px;
+                width: parent.width;
+                height: parent.height - 76px;
+                visible: root.current-page == 4;
+
+                VerticalLayout {
+                    padding-left: Theme.pad;
+                    padding-right: Theme.pad;
+                    padding-top: 22px;
+                    padding-bottom: 22px;
+                    spacing: 12px;
+
+                    Rectangle {
+                        height: 64px;
+                        border-radius: Theme.radius;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        Text {
+                            x: 20px; y: 14px; width: 260px; height: 18px;
+                            text: "事件日志";
+                            color: Theme.text; font-size: 13.5px; font-weight: 600;
+                            horizontal-alignment: left; vertical-alignment: center;
+                        }
+                        Text {
+                            x: 20px; y: 34px; width: 320px; height: 16px;
+                            text: "服务启动、账号变更、连接与传输";
+                            color: Theme.muted; font-size: 11px;
+                            horizontal-alignment: left; vertical-alignment: center;
+                        }
+                        Rectangle {
+                            x: parent.width - 92px; y: 15px; width: 72px; height: 32px;
+                            border-radius: 8px; border-width: 1px; border-color: Theme.line;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                text: "清空";
+                                color: Theme.muted; font-size: 11.5px;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            states [ hover when cl.has-hover: { background: Theme.panel-2; } ]
+                            animate background { duration: 120ms; }
+                            cl := TouchArea { clicked => { root.clear-logs(); } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 46px;
+                        border-radius: Theme.radius;
+                        background: transparent;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        visible: root.logs.length == 0;
+
+                        Text {
+                            x: 0; y: 0; width: parent.width; height: parent.height;
+                            text: "暂无日志";
+                            color: Theme.dim; font-size: 11.5px;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+
+                    for line in root.logs : Text {
+                        height: 22px;
+                        text: line;
+                        color: Theme.muted;
+                        font-size: 11px;
+                        font-family: "Consolas";
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
                     }
                 }
             }

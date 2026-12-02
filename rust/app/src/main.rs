@@ -30,6 +30,8 @@ struct AppState {
     last_error: Option<String>,
     /// 每台远程服务器的连接状态：(文案, 是否成功)
     profile_status: Vec<(String, bool)>,
+    /// 最近的事件日志（新的在前）
+    logs: Vec<String>,
 }
 
 impl AppState {
@@ -44,6 +46,12 @@ impl AppState {
 /// 1. `FTP_STUDIO_CONFIG` 环境变量
 /// 2. exe 同目录的 config.json（1.x 的行为）
 /// 3. `%APPDATA%\FTP Studio\config.json`
+/// 追加一条带时间戳的日志，最多保留 200 条。
+fn push_log(state: &mut AppState, message: impl Into<String>) {
+    state.logs.insert(0, format!("{}  {}", now_hms(), message.into()));
+    state.logs.truncate(200);
+}
+
 fn config_path() -> PathBuf {
     if let Ok(p) = std::env::var("FTP_STUDIO_CONFIG") {
         return PathBuf::from(p);
@@ -78,6 +86,16 @@ fn fmt_bytes(n: u64) -> String {
     } else {
         format!("{value:.1} {}", UNITS[idx])
     }
+}
+
+/// 本地时间 HH:MM:SS（固定 UTC+8，避免引入时区库）
+fn now_hms() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let local = (secs + 8 * 3600) % 86400;
+    format!("{:02}:{:02}:{:02}", local / 3600, (local % 3600) / 60, local % 60)
 }
 
 fn fmt_uptime(secs: u64) -> String {
@@ -155,6 +173,7 @@ fn main() -> Result<()> {
         started_at: None,
         last_error: None,
         profile_status: Vec::new(),
+        logs: Vec::new(),
     }));
 
     let window = AppWindow::new()?;
@@ -251,6 +270,7 @@ fn main() -> Result<()> {
             Err(_) => return,
         };
         let _ = s.cfg.save(path);
+        s.endpoint = format!("{}:{}", s.cfg.server.host, s.cfg.server.port);
         if s.running {
             if let Some(mut srv) = s.server.take() {
                 srv.stop(&s.bus);
@@ -650,6 +670,70 @@ fn main() -> Result<()> {
         });
     }
 
+    // ---------- 设置页 ----------
+    {
+        let s = state.lock().unwrap();
+        window.set_set_host(s.cfg.server.host.clone().into());
+        window.set_set_port(s.cfg.server.port.to_string().into());
+        window.set_set_passive(s.cfg.server.passive_ports.clone().into());
+        window.set_set_timeout(s.cfg.server.idle_timeout.to_string().into());
+        window.set_set_banner(s.cfg.server.banner.clone().into());
+    }
+    window.set_config_location(path.display().to_string().into());
+
+    {
+        let state = state.clone();
+        let path = Arc::clone(&path_shared);
+        let weak = window.as_weak();
+        window.on_save_settings(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let host = w.get_set_host().to_string();
+            let port_text = w.get_set_port().to_string();
+            let passive = w.get_set_passive().to_string();
+            let timeout_text = w.get_set_timeout().to_string();
+            let banner = w.get_set_banner().to_string();
+
+            let Ok(port) = port_text.parse::<u16>() else {
+                tracing::warn!("端口格式不对: {port_text}");
+                return;
+            };
+            let timeout = timeout_text.parse::<u64>().unwrap_or(300);
+
+            {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                s.cfg.server.host = if host.trim().is_empty() { "0.0.0.0".into() } else { host };
+                s.cfg.server.port = port;
+                s.cfg.server.passive_ports = passive;
+                s.cfg.server.idle_timeout = timeout;
+                s.cfg.server.banner = if banner.trim().is_empty() {
+                    "FTP Studio ready.".into()
+                } else {
+                    banner
+                };
+            }
+
+            apply_config_change(&state, &path);
+            let endpoint = state
+                .lock()
+                .map(|s| s.endpoint.clone())
+                .unwrap_or_default();
+            w.set_server_endpoint(endpoint.into());
+            tracing::info!("设置已保存并应用");
+        });
+    }
+
+    {
+        let state = state.clone();
+        window.on_clear_logs(move || {
+            if let Ok(mut s) = state.lock() {
+                s.logs.clear();
+            }
+        });
+    }
+
     #[cfg(windows)]
     {
         window.show()?;
@@ -712,17 +796,6 @@ fn main() -> Result<()> {
         });
     }
 
-    // 配置里开了 auto_start 就自动拉起服务
-    {
-        let auto = state
-            .lock()
-            .map(|s| s.cfg.ui.auto_start)
-            .unwrap_or(false);
-        if auto {
-            start_once(&state);
-        }
-    }
-
     // 事件总线 → 状态（后台线程）
     {
         let state = state.clone();
@@ -751,10 +824,30 @@ fn main() -> Result<()> {
                     AppEvent::Disconnect { .. } | AppEvent::Logout { .. } => {
                         s.connections = (s.connections - 1).max(0);
                     }
-                    AppEvent::TransferCompleted { direction, bytes, .. } => match direction {
-                        ftp_studio_core::events::Direction::Upload => s.bytes_in += bytes,
-                        ftp_studio_core::events::Direction::Download => s.bytes_out += bytes,
-                    },
+                    AppEvent::TransferCompleted { direction, bytes, file, user } => {
+                        match direction {
+                            ftp_studio_core::events::Direction::Upload => s.bytes_in += bytes,
+                            ftp_studio_core::events::Direction::Download => s.bytes_out += bytes,
+                        }
+                        let arrow = match direction {
+                            ftp_studio_core::events::Direction::Upload => "上传",
+                            ftp_studio_core::events::Direction::Download => "下载",
+                        };
+                        push_log(
+                            &mut s,
+                            format!("{arrow} {file} · {} · {user}", fmt_bytes(bytes)),
+                        );
+                    }
+                    AppEvent::Login { user, ok: true, .. } => {
+                        s.connections += 1;
+                        push_log(&mut s, format!("登录 {user}"));
+                    }
+                    AppEvent::Logout { user } => {
+                        push_log(&mut s, format!("登出 {user}"));
+                    }
+                    AppEvent::Log { message, .. } => {
+                        push_log(&mut s, message);
+                    }
                     AppEvent::TransferProgress(p) => match p.direction {
                         ftp_studio_core::events::Direction::Upload => s.bytes_in += p.transferred,
                         ftp_studio_core::events::Direction::Download => {
@@ -782,13 +875,32 @@ fn main() -> Result<()> {
                     Err(_) => return,
                 };
                 w.set_server_running(s.running);
+                w.set_server_endpoint(s.endpoint.clone().into());
                 w.set_connections(s.connections);
                 w.set_bytes_out(fmt_bytes(s.bytes_out).into());
                 w.set_bytes_in(fmt_bytes(s.bytes_in).into());
                 w.set_uptime(fmt_uptime(s.uptime_secs()).into());
+                let log_model: VecModel<slint::SharedString> = VecModel::from(
+                    s.logs
+                        .iter()
+                        .map(|l| slint::SharedString::from(l.as_str()))
+                        .collect::<Vec<_>>(),
+                );
+                w.set_logs(ModelRc::from(std::rc::Rc::new(log_model)));
             },
         );
         std::mem::forget(timer);
+    }
+
+    // 配置里开了 auto_start 就自动拉起服务
+    {
+        let auto = state
+            .lock()
+            .map(|s| s.cfg.ui.auto_start)
+            .unwrap_or(false);
+        if auto {
+            start_once(&state);
+        }
     }
 
     window.run()?;
