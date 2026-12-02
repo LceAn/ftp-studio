@@ -10,7 +10,9 @@ use ftp_studio_core::{
     client,
     events::{LogLevel, ServerState},
 };
-use ftp_studio_ui::{AppWindow, ServerItem};
+use ftp_studio_core::config::{Grant, Share, User};
+use ftp_studio_core::server::auth::hash_password;
+use ftp_studio_ui::{AppWindow, ServerItem, ShareItem, UserItem};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 /// UI 与后台共享的状态。
@@ -38,11 +40,26 @@ impl AppState {
     }
 }
 
+/// 配置文件查找顺序（与 1.x 兼容，便于直接接管现有配置）：
+/// 1. `FTP_STUDIO_CONFIG` 环境变量
+/// 2. exe 同目录的 config.json（1.x 的行为）
+/// 3. `%APPDATA%\FTP Studio\config.json`
 fn config_path() -> PathBuf {
-    if let Ok(dir) = std::env::var("APPDATA") {
-        return PathBuf::from(dir).join("FTP Studio").join("config-rust.json");
+    if let Ok(p) = std::env::var("FTP_STUDIO_CONFIG") {
+        return PathBuf::from(p);
     }
-    PathBuf::from("config-rust.json")
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = dir.join("config.json");
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+    }
+    if let Ok(dir) = std::env::var("APPDATA") {
+        return PathBuf::from(dir).join("FTP Studio").join("config.json");
+    }
+    PathBuf::from("config.json")
 }
 
 fn fmt_bytes(n: u64) -> String {
@@ -164,6 +181,109 @@ fn main() -> Result<()> {
             })
             .collect()
     };
+
+    fn build_users(cfg: &AppConfig) -> Vec<UserItem> {
+        cfg.users
+            .iter()
+            .map(|u| {
+                let n = cfg
+                    .shares
+                    .iter()
+                    .filter(|s| s.grants.iter().any(|g| g.user_id == u.id))
+                    .count();
+                UserItem {
+                    id: u.id.clone().into(),
+                    username: u.username.clone().into(),
+                    detail: if n == 0 {
+                        "未授权任何目录".to_string()
+                    } else {
+                        format!("{n} 个目录授权")
+                    }
+                    .into(),
+                    disabled: u.disabled,
+                }
+            })
+            .collect()
+    }
+
+    fn build_shares(cfg: &AppConfig) -> Vec<ShareItem> {
+        cfg.shares
+            .iter()
+            .map(|s| {
+                let names: Vec<String> = s
+                    .grants
+                    .iter()
+                    .filter_map(|g| cfg.user(&g.user_id).map(|u| u.username.clone()))
+                    .collect();
+                ShareItem {
+                    id: s.id.clone().into(),
+                    name: s.name.clone().into(),
+                    path: s.path.clone().into(),
+                    detail: if names.is_empty() {
+                        "未授权任何账号".to_string()
+                    } else {
+                        format!("{} 可访问", names.join(", "))
+                    }
+                    .into(),
+                    enabled: s.enabled,
+                }
+            })
+            .collect()
+    }
+
+    fn refresh_models(
+        state: &Arc<Mutex<AppState>>,
+        users_model: &std::rc::Rc<VecModel<UserItem>>,
+        shares_model: &std::rc::Rc<VecModel<ShareItem>>,
+    ) {
+        let s = match state.lock() {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        users_model.set_vec(build_users(&s.cfg));
+        shares_model.set_vec(build_shares(&s.cfg));
+    }
+
+    /// 配置变更后：保存并重启服务端（如果正在运行）。
+    fn apply_config_change(state: &Arc<Mutex<AppState>>, path: &std::path::Path) {
+        let mut s = match state.lock() {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let _ = s.cfg.save(path);
+        if s.running {
+            if let Some(mut srv) = s.server.take() {
+                srv.stop(&s.bus);
+            }
+            s.running = false;
+            s.started_at = None;
+            let cfg = s.cfg.clone();
+            let bus = s.bus.clone();
+            match FtpServer::start(&cfg, &bus, &s.rt) {
+                Ok(srv) => {
+                    s.server = Some(srv);
+                    s.running = true;
+                    s.started_at = Some(Instant::now());
+                }
+                Err(e) => bus.log(LogLevel::Error, format!("重启失败: {e}")),
+            }
+        }
+    }
+
+    let initial_users = {
+        let s = state.lock().unwrap();
+        build_users(&s.cfg)
+    };
+    let initial_shares = {
+        let s = state.lock().unwrap();
+        build_shares(&s.cfg)
+    };
+    let users_model: std::rc::Rc<VecModel<UserItem>> =
+        std::rc::Rc::new(VecModel::from(initial_users));
+    let shares_model: std::rc::Rc<VecModel<ShareItem>> =
+        std::rc::Rc::new(VecModel::from(initial_shares));
+    window.set_users(ModelRc::from(users_model.clone()));
+    window.set_shares(ModelRc::from(shares_model.clone()));
 
     let initial_items = {
         let s = state.lock().unwrap();
@@ -328,6 +448,205 @@ fn main() -> Result<()> {
                 w.set_form_port(p.port.to_string().into());
                 w.set_show_add_server(true);
             }
+        });
+    }
+
+    // ---------- 账号 / 共享目录 回调 ----------
+    {
+        let state = state.clone();
+        let um = users_model.clone();
+        let sm = shares_model.clone();
+        let path = Arc::clone(&path_shared);
+        window.on_toggle_user(move |i| {
+            {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                let Some(u) = s.cfg.users.get_mut(i as usize) else {
+                    return;
+                };
+                u.disabled = !u.disabled;
+            }
+            apply_config_change(&state, &path);
+            refresh_models(&state, &um, &sm);
+        });
+    }
+
+    {
+        let state = state.clone();
+        let um = users_model.clone();
+        let sm = shares_model.clone();
+        let path = Arc::clone(&path_shared);
+        window.on_remove_user(move |i| {
+            let removed_id = {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                if (i as usize) >= s.cfg.users.len() {
+                    return;
+                }
+                let u = s.cfg.users.remove(i as usize);
+                // 同时清掉该账号在所有目录上的授权
+                for sh in &mut s.cfg.shares {
+                    sh.grants.retain(|g| g.user_id != u.id);
+                }
+                u.id
+            };
+            tracing::info!("removed user {removed_id}");
+            apply_config_change(&state, &path);
+            refresh_models(&state, &um, &sm);
+        });
+    }
+
+    {
+        let state = state.clone();
+        let um = users_model.clone();
+        let sm = shares_model.clone();
+        let path = Arc::clone(&path_shared);
+        window.on_toggle_share(move |i| {
+            {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                let Some(sh) = s.cfg.shares.get_mut(i as usize) else {
+                    return;
+                };
+                sh.enabled = !sh.enabled;
+            }
+            apply_config_change(&state, &path);
+            refresh_models(&state, &um, &sm);
+        });
+    }
+
+    {
+        let state = state.clone();
+        let um = users_model.clone();
+        let sm = shares_model.clone();
+        let path = Arc::clone(&path_shared);
+        window.on_remove_share(move |i| {
+            {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                if (i as usize) >= s.cfg.shares.len() {
+                    return;
+                }
+                s.cfg.shares.remove(i as usize);
+            }
+            apply_config_change(&state, &path);
+            refresh_models(&state, &um, &sm);
+        });
+    }
+
+    // 打开添加账号弹窗
+    {
+        let weak = window.as_weak();
+        window.on_open_add_user(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_input_mode("user".into());
+                w.set_input_title("添加账号".into());
+                w.set_input_label1("用户名".into());
+                w.set_input_label2("密码".into());
+                w.set_input_value1("".into());
+                w.set_input_value2("".into());
+                w.set_show_input_dialog(true);
+            }
+        });
+    }
+
+    // 打开添加目录弹窗
+    {
+        let weak = window.as_weak();
+        window.on_open_add_share(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_input_mode("share".into());
+                w.set_input_title("添加共享目录".into());
+                w.set_input_label1("显示名称".into());
+                w.set_input_label2("目录路径（如 D://data）".into());
+                w.set_input_value1("".into());
+                w.set_input_value2("".into());
+                w.set_show_input_dialog(true);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        window.on_cancel_input(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_show_input_dialog(false);
+            }
+        });
+    }
+
+    // 提交添加
+    {
+        let state = state.clone();
+        let um = users_model.clone();
+        let sm = shares_model.clone();
+        let path = Arc::clone(&path_shared);
+        let weak = window.as_weak();
+        window.on_submit_input(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let mode = w.get_input_mode().to_string();
+            let v1 = w.get_input_value1().to_string();
+            let v2 = w.get_input_value2().to_string();
+            if v1.trim().is_empty() || v2.trim().is_empty() {
+                return;
+            }
+
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+
+            {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                match mode.as_str() {
+                    "user" => {
+                        if s.cfg.users.iter().any(|u| u.username == v1) {
+                            s.bus.log(LogLevel::Warn, format!("用户名已存在: {v1}"));
+                            return;
+                        }
+                        let a: u64 = rand::random();
+                        let b: u64 = rand::random();
+                        let mut salt_bytes = [0u8; 16];
+                        salt_bytes[..8].copy_from_slice(&a.to_le_bytes());
+                        salt_bytes[8..].copy_from_slice(&b.to_le_bytes());
+                        let salt = hex::encode(salt_bytes);
+                        s.cfg.users.push(User {
+                            id: format!("u{now}"),
+                            username: v1,
+                            password_hash: hash_password(&v2, &salt),
+                            salt,
+                            disabled: false,
+                            description: String::new(),
+                        });
+                    }
+                    "share" => {
+                        s.cfg.shares.push(Share {
+                            id: format!("s{now}"),
+                            name: v1,
+                            path: v2,
+                            enabled: true,
+                            description: String::new(),
+                            grants: Vec::new(),
+                        });
+                    }
+                    _ => return,
+                }
+            }
+
+            apply_config_change(&state, &path);
+            refresh_models(&state, &um, &sm);
+            w.set_show_input_dialog(false);
         });
     }
 

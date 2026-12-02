@@ -157,6 +157,118 @@ component ServerCard inherits Rectangle {
     }
 }
 
+// ---------- 账号 / 共享目录 ----------
+export struct UserItem {
+    id: string,
+    username: string,
+    detail: string,
+    disabled: bool,
+}
+
+export struct ShareItem {
+    id: string,
+    name: string,
+    path: string,
+    detail: string,
+    enabled: bool,
+}
+
+component ListRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> badge;
+    in property <bool> dimmed: false;
+    in property <string> action-label;
+    in property <color> action-tint: Theme.muted;
+    callback action();
+    callback remove();
+
+    height: 72px;
+    border-radius: Theme.radius;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    Text {
+        x: 18px;
+        y: 15px;
+        width: parent.width - 230px;
+        height: 20px;
+        text: title;
+        color: dimmed ? Theme.dim : Theme.text;
+        font-size: 13.5px;
+        font-weight: 600;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 18px;
+        y: 37px;
+        width: parent.width - 230px;
+        height: 16px;
+        text: subtitle;
+        color: Theme.muted;
+        font-size: 11px;
+        font-family: "Consolas";
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 18px;
+        y: 53px;
+        width: parent.width - 230px;
+        height: 14px;
+        text: badge;
+        color: dimmed ? Theme.dim : Theme.accent;
+        font-size: 10.5px;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        x: parent.width - 168px;
+        y: 19px;
+        width: 88px;
+        height: 32px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.line;
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.action-label;
+            color: root.action-tint;
+            font-size: 11.5px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        states [ hover when ta.has-hover: { background: Theme.panel-2; } ]
+        animate background { duration: 120ms; }
+        ta := TouchArea { clicked => { root.action(); } }
+    }
+    Rectangle {
+        x: parent.width - 70px;
+        y: 19px;
+        width: 52px;
+        height: 32px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.line;
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "删除";
+            color: Theme.dim;
+            font-size: 11.5px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        states [ hover when tr.has-hover: { background: Theme.red.transparentize(0.9); } ]
+        animate background { duration: 120ms; }
+        tr := TouchArea { clicked => { root.remove(); } }
+    }
+}
+
 // ---------- 导航项 ----------
 component NavItem inherits Rectangle {
     in property <string> label;
@@ -355,6 +467,23 @@ export component AppWindow inherits Window {
     in-out property <string> bytes-in: "0 B";
     in-out property <string> uptime: "—";
     in-out property <[ServerItem]> servers: [];
+    in-out property <[UserItem]> users: [];
+    in-out property <[ShareItem]> shares: [];
+    in-out property <bool> show-input-dialog: false;
+    in-out property <string> input-mode: "";
+    in-out property <string> input-title: "";
+    in-out property <string> input-label1: "";
+    in-out property <string> input-label2: "";
+    in-out property <string> input-value1: "";
+    in-out property <string> input-value2: "";
+    callback open-add-user();
+    callback open-add-share();
+    callback submit-input();
+    callback cancel-input();
+    callback remove-user(int);
+    callback toggle-user(int);
+    callback remove-share(int);
+    callback toggle-share(int);
     in-out property <bool> show-add-server: false;
     in-out property <string> form-name: "";
     in-out property <string> form-host: "";
@@ -774,6 +903,174 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+
+            // 内容区：共享目录
+            ScrollView {
+                x: 0;
+                y: 76px;
+                width: parent.width;
+                height: parent.height - 76px;
+                visible: root.current-page == 2;
+
+                VerticalLayout {
+                    padding-left: Theme.pad;
+                    padding-right: Theme.pad;
+                    padding-top: 22px;
+                    padding-bottom: 22px;
+                    spacing: 12px;
+
+                    Rectangle {
+                        height: 72px;
+                        border-radius: Theme.radius;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        Text {
+                            x: 20px; y: 16px; width: parent.width - 200px; height: 18px;
+                            text: "共享目录";
+                            color: Theme.text; font-size: 13.5px; font-weight: 600;
+                            horizontal-alignment: left; vertical-alignment: center;
+                        }
+                        Text {
+                            x: 20px; y: 38px; width: parent.width - 200px; height: 16px;
+                            text: "以目录为主体，给账号分配访问权限";
+                            color: Theme.muted; font-size: 11.5px;
+                            horizontal-alignment: left; vertical-alignment: center;
+                        }
+                        Rectangle {
+                            x: parent.width - 152px; y: 19px; width: 132px; height: 34px;
+                            border-radius: 8px; background: Theme.accent;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                text: "＋ 添加目录";
+                                color: #05141a; font-size: 12px; font-weight: 650;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            states [ hover when sa.has-hover: { background: Theme.accent.transparentize(0.15); } ]
+                            animate background { duration: 120ms; }
+                            sa := TouchArea { clicked => { root.open-add-share(); } }
+                        }
+                    }
+
+                    for sh[index] in root.shares : ListRow {
+                        title: sh.name;
+                        subtitle: sh.path;
+                        badge: sh.detail;
+                        dimmed: !sh.enabled;
+                        action-label: sh.enabled ? "停用" : "启用";
+                        action-tint: sh.enabled ? Theme.muted : Theme.accent;
+                        action => { root.toggle-share(index); }
+                        remove => { root.remove-share(index); }
+                    }
+
+                    Rectangle {
+                        height: 90px;
+                        border-radius: Theme.radius;
+                        background: transparent;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        visible: root.shares.length == 0;
+
+                        Text {
+                            x: 0; y: 20px; width: parent.width; height: 20px;
+                            text: "还没有共享目录";
+                            color: Theme.dim; font-size: 12.5px;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        Text {
+                            x: 0; y: 46px; width: parent.width; height: 18px;
+                            text: "添加一个目录，再给账号授权";
+                            color: Theme.dim; font-size: 11px;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // 内容区：账号
+            ScrollView {
+                x: 0;
+                y: 76px;
+                width: parent.width;
+                height: parent.height - 76px;
+                visible: root.current-page == 3;
+
+                VerticalLayout {
+                    padding-left: Theme.pad;
+                    padding-right: Theme.pad;
+                    padding-top: 22px;
+                    padding-bottom: 22px;
+                    spacing: 12px;
+
+                    Rectangle {
+                        height: 72px;
+                        border-radius: Theme.radius;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        Text {
+                            x: 20px; y: 16px; width: parent.width - 200px; height: 18px;
+                            text: "账号";
+                            color: Theme.text; font-size: 13.5px; font-weight: 600;
+                            horizontal-alignment: left; vertical-alignment: center;
+                        }
+                        Text {
+                            x: 20px; y: 38px; width: parent.width - 200px; height: 16px;
+                            text: "账号只负责身份，权限在共享目录里分配";
+                            color: Theme.muted; font-size: 11.5px;
+                            horizontal-alignment: left; vertical-alignment: center;
+                        }
+                        Rectangle {
+                            x: parent.width - 152px; y: 19px; width: 132px; height: 34px;
+                            border-radius: 8px; background: Theme.accent;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                text: "＋ 添加账号";
+                                color: #05141a; font-size: 12px; font-weight: 650;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            states [ hover when ua.has-hover: { background: Theme.accent.transparentize(0.15); } ]
+                            animate background { duration: 120ms; }
+                            ua := TouchArea { clicked => { root.open-add-user(); } }
+                        }
+                    }
+
+                    for u[index] in root.users : ListRow {
+                        title: u.username;
+                        subtitle: u.disabled ? "已禁用" : "可登录";
+                        badge: u.detail;
+                        dimmed: u.disabled;
+                        action-label: u.disabled ? "启用" : "禁用";
+                        action-tint: u.disabled ? Theme.accent : Theme.muted;
+                        action => { root.toggle-user(index); }
+                        remove => { root.remove-user(index); }
+                    }
+
+                    Rectangle {
+                        height: 90px;
+                        border-radius: Theme.radius;
+                        background: transparent;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        visible: root.users.length == 0;
+
+                        Text {
+                            x: 0; y: 20px; width: parent.width; height: 20px;
+                            text: "还没有账号";
+                            color: Theme.dim; font-size: 12.5px;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        Text {
+                            x: 0; y: 46px; width: parent.width; height: 18px;
+                            text: "添加账号后到「共享目录」里授权";
+                            color: Theme.dim; font-size: 11px;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -875,6 +1172,83 @@ export component AppWindow inherits Window {
                 Text { width: parent.width; height: parent.height; text: "保存"; color: #05141a; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
                 states [ hover when m2.has-hover: { background: Theme.accent.transparentize(0.15); } ]
                 m2 := TouchArea { clicked => { root.submit-add-server(); } }
+            }
+        }
+    }
+
+    // ===== 通用输入弹窗（账号 / 目录） =====
+    Rectangle {
+        visible: root.show-input-dialog;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: #000000a8;
+
+        Rectangle {
+            x: (parent.width - 460px) / 2;
+            y: (parent.height - 300px) / 2;
+            width: 460px;
+            height: 300px;
+            border-radius: 14px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line;
+
+            Text {
+                x: 24px; y: 20px; width: 380px; height: 22px;
+                text: root.input-title;
+                color: Theme.text; font-size: 15px; font-weight: 650;
+                horizontal-alignment: left; vertical-alignment: center;
+            }
+
+            Text {
+                x: 24px; y: 58px; width: 200px; height: 16px;
+                text: root.input-label1;
+                color: Theme.muted; font-size: 11px;
+                horizontal-alignment: left; vertical-alignment: center;
+            }
+            Rectangle {
+                x: 24px; y: 78px; width: 412px; height: 36px;
+                border-radius: 8px; background: Theme.bg-soft;
+                border-width: 1px; border-color: Theme.line;
+                TextInput {
+                    x: 10px; y: 0; width: parent.width - 20px; height: parent.height;
+                    text <=> root.input-value1;
+                    color: Theme.text; font-size: 12.5px; vertical-alignment: center;
+                }
+            }
+
+            Text {
+                x: 24px; y: 128px; width: 300px; height: 16px;
+                text: root.input-label2;
+                color: Theme.muted; font-size: 11px;
+                horizontal-alignment: left; vertical-alignment: center;
+            }
+            Rectangle {
+                x: 24px; y: 148px; width: 412px; height: 36px;
+                border-radius: 8px; background: Theme.bg-soft;
+                border-width: 1px; border-color: Theme.line;
+                TextInput {
+                    x: 10px; y: 0; width: parent.width - 20px; height: parent.height;
+                    text <=> root.input-value2;
+                    color: Theme.text; font-size: 12.5px; vertical-alignment: center;
+                }
+            }
+
+            Rectangle {
+                x: 244px; y: 236px; width: 90px; height: 36px;
+                border-radius: 8px; border-width: 1px; border-color: Theme.line;
+                Text { width: parent.width; height: parent.height; text: "取消"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                states [ hover when i1.has-hover: { background: Theme.panel-2; } ]
+                i1 := TouchArea { clicked => { root.cancel-input(); } }
+            }
+            Rectangle {
+                x: 346px; y: 236px; width: 90px; height: 36px;
+                border-radius: 8px; background: Theme.accent;
+                Text { width: parent.width; height: parent.height; text: "确定"; color: #05141a; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
+                states [ hover when i2.has-hover: { background: Theme.accent.transparentize(0.15); } ]
+                i2 := TouchArea { clicked => { root.submit-input(); } }
             }
         }
     }
