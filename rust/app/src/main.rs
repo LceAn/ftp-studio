@@ -12,8 +12,17 @@ use ftp_studio_core::{
 };
 use ftp_studio_core::config::{Grant, Share, User};
 use ftp_studio_core::server::auth::hash_password;
-use ftp_studio_ui::{AppWindow, ServerItem, ShareItem, UserItem};
+use ftp_studio_ui::{AppWindow, GrantRow, ServerItem, ShareItem, UserItem};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+/// 授权弹窗里的草稿行。
+#[derive(Debug, Clone)]
+struct GrantDraft {
+    user_id: String,
+    username: String,
+    granted: bool,
+    perms: String,
+}
 
 /// UI 与后台共享的状态。
 struct AppState {
@@ -32,6 +41,8 @@ struct AppState {
     profile_status: Vec<(String, bool)>,
     /// 最近的事件日志（新的在前）
     logs: Vec<String>,
+    grant_draft: Vec<GrantDraft>,
+    grant_share_index: usize,
 }
 
 impl AppState {
@@ -174,6 +185,8 @@ fn main() -> Result<()> {
         last_error: None,
         profile_status: Vec::new(),
         logs: Vec::new(),
+        grant_draft: Vec::new(),
+        grant_share_index: 0,
     }));
 
     let window = AppWindow::new()?;
@@ -722,6 +735,157 @@ fn main() -> Result<()> {
                 .unwrap_or_default();
             w.set_server_endpoint(endpoint.into());
             tracing::info!("设置已保存并应用");
+        });
+    }
+
+    // ---------- 目录授权 ----------
+    fn push_grant_rows(w: &AppWindow, draft: &[GrantDraft]) {
+        let rows: Vec<GrantRow> = draft
+            .iter()
+            .map(|d| GrantRow {
+                username: d.username.clone().into(),
+                granted: d.granted,
+                perms: d.perms.clone().into(),
+                perm_label: if d.perms.starts_with("elr") && !d.perms.contains('w') && !d.perms.contains('d') {
+                    "只读".into()
+                } else {
+                    "读写".into()
+                },
+            })
+            .collect();
+        let model: VecModel<GrantRow> = VecModel::from(rows);
+        w.set_grant_rows(ModelRc::from(std::rc::Rc::new(model)));
+    }
+
+    {
+        let state = state.clone();
+        let weak = window.as_weak();
+        window.on_open_grants(move |i| {
+            let idx = i as usize;
+            let (share, drafts) = {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                let Some(share) = s.cfg.shares.get(idx).cloned() else {
+                    return;
+                };
+                let drafts: Vec<GrantDraft> = s
+                    .cfg
+                    .users
+                    .iter()
+                    .map(|u| {
+                        let g = share.grants.iter().find(|g| g.user_id == u.id);
+                        GrantDraft {
+                            user_id: u.id.clone(),
+                            username: u.username.clone(),
+                            granted: g.is_some(),
+                            perms: g
+                                .map(|g| g.permissions.clone())
+                                .unwrap_or_else(|| "elr".to_string()),
+                        }
+                    })
+                    .collect();
+                s.grant_share_index = idx;
+                s.grant_draft = drafts.clone();
+                (share, drafts)
+            };
+
+            if let Some(w) = weak.upgrade() {
+                w.set_grant_share_name(share.name.clone().into());
+                w.set_grant_share_path(share.path.clone().into());
+                w.set_grant_share_index(idx as i32);
+                push_grant_rows(&w, &drafts);
+                w.set_show_grant_dialog(true);
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let weak = window.as_weak();
+        window.on_toggle_grant(move |i| {
+            let draft = {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                let Some(d) = s.grant_draft.get_mut(i as usize) else {
+                    return;
+                };
+                d.granted = !d.granted;
+                s.grant_draft.clone()
+            };
+            if let Some(w) = weak.upgrade() {
+                push_grant_rows(&w, &draft);
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let weak = window.as_weak();
+        window.on_cycle_perm(move |i| {
+            let draft = {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                let Some(d) = s.grant_draft.get_mut(i as usize) else {
+                    return;
+                };
+                d.perms = if d.perms.contains('w') {
+                    "elr".to_string()
+                } else {
+                    "elradfmw".to_string()
+                };
+                s.grant_draft.clone()
+            };
+            if let Some(w) = weak.upgrade() {
+                push_grant_rows(&w, &draft);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        window.on_cancel_grants(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_show_grant_dialog(false);
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let um = users_model.clone();
+        let sm = shares_model.clone();
+        let path = Arc::clone(&path_shared);
+        let weak = window.as_weak();
+        window.on_save_grants(move || {
+            {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                let idx = s.grant_share_index;
+                let drafts = s.grant_draft.clone();
+                if let Some(share) = s.cfg.shares.get_mut(idx) {
+                    share.grants = drafts
+                        .iter()
+                        .filter(|d| d.granted)
+                        .map(|d| Grant {
+                            user_id: d.user_id.clone(),
+                            permissions: d.perms.clone(),
+                        })
+                        .collect();
+                }
+            }
+            apply_config_change(&state, &path);
+            refresh_models(&state, &um, &sm);
+            if let Some(w) = weak.upgrade() {
+                w.set_show_grant_dialog(false);
+            }
         });
     }
 

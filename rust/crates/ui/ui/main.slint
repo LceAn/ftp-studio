@@ -165,6 +165,13 @@ export struct UserItem {
     disabled: bool,
 }
 
+export struct GrantRow {
+    username: string,
+    granted: bool,
+    perms: string,
+    perm-label: string,
+}
+
 export struct ShareItem {
     id: string,
     name: string,
@@ -180,8 +187,10 @@ component ListRow inherits Rectangle {
     in property <bool> dimmed: false;
     in property <string> action-label;
     in property <color> action-tint: Theme.muted;
+    in property <bool> show-grant: false;
     callback action();
     callback remove();
+    callback grant();
 
     height: 72px;
     border-radius: Theme.radius;
@@ -223,6 +232,30 @@ component ListRow inherits Rectangle {
         font-size: 10.5px;
         horizontal-alignment: left;
         vertical-alignment: center;
+    }
+
+    // 授权按钮（仅共享目录行）
+    if root.show-grant: Rectangle {
+        x: parent.width - 254px;
+        y: 19px;
+        width: 80px;
+        height: 32px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.accent.transparentize(0.72);
+        background: Theme.accent.transparentize(0.92);
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "授权";
+            color: Theme.accent;
+            font-size: 11.5px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        states [ hover when tg.has-hover: { background: Theme.accent.transparentize(0.84); } ]
+        animate background { duration: 120ms; }
+        tg := TouchArea { clicked => { root.grant(); } }
     }
 
     Rectangle {
@@ -493,6 +526,16 @@ export component AppWindow inherits Window {
     callback save-settings();
     in-out property <[string]> logs: [];
     callback clear-logs();
+    in-out property <[GrantRow]> grant-rows: [];
+    in-out property <string> grant-share-name: "";
+    in-out property <string> grant-share-path: "";
+    in-out property <int> grant-share-index: -1;
+    in-out property <bool> show-grant-dialog: false;
+    callback open-grants(int);
+    callback toggle-grant(int);
+    callback cycle-perm(int);
+    callback save-grants();
+    callback cancel-grants();
     in-out property <bool> show-add-server: false;
     in-out property <string> form-name: "";
     in-out property <string> form-host: "";
@@ -978,7 +1021,9 @@ export component AppWindow inherits Window {
                         dimmed: !sh.enabled;
                         action-label: sh.enabled ? "停用" : "启用";
                         action-tint: sh.enabled ? Theme.muted : Theme.accent;
+                        show-grant: true;
                         action => { root.toggle-share(index); }
+                        grant => { root.open-grants(index); }
                         remove => { root.remove-share(index); }
                     }
 
@@ -1442,6 +1487,130 @@ export component AppWindow inherits Window {
                 Text { width: parent.width; height: parent.height; text: "确定"; color: #05141a; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
                 states [ hover when i2.has-hover: { background: Theme.accent.transparentize(0.15); } ]
                 i2 := TouchArea { clicked => { root.submit-input(); } }
+            }
+        }
+    }
+
+    // ===== 目录授权弹窗 =====
+    Rectangle {
+        visible: root.show-grant-dialog;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: #000000a8;
+
+        Rectangle {
+            x: (parent.width - 480px) / 2;
+            y: (parent.height - 520px) / 2;
+            width: 480px;
+            height: 520px;
+            border-radius: 14px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line;
+
+            Text {
+                x: 24px; y: 18px; width: 380px; height: 20px;
+                text: "目录授权 · " + root.grant-share-name;
+                color: Theme.text; font-size: 14.5px; font-weight: 650;
+                horizontal-alignment: left; vertical-alignment: center;
+            }
+            Text {
+                x: 24px; y: 40px; width: 430px; height: 16px;
+                text: root.grant-share-path;
+                color: Theme.muted; font-size: 10.5px; font-family: "Consolas";
+                horizontal-alignment: left; vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Rectangle {
+                x: 24px; y: 66px; width: 432px; height: 1px;
+                background: Theme.line;
+            }
+
+            if root.grant-rows.length == 0 : Text {
+                x: 24px; y: 200px; width: 432px; height: 20px;
+                text: "还没有账号，先去「账号」页添加";
+                color: Theme.dim; font-size: 12px;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+
+            for g[index] in root.grant-rows : Rectangle {
+                x: 20px;
+                y: 78px + index * 54px;
+                width: 440px;
+                height: 46px;
+                border-radius: 8px;
+                background: g.granted ? Theme.panel-2 : transparent;
+                border-width: 1px;
+                border-color: g.granted ? Theme.accent.transparentize(0.7) : Theme.line;
+
+                // 勾选
+                Rectangle {
+                    x: 12px; y: 13px; width: 20px; height: 20px;
+                    border-radius: 5px;
+                    border-width: 1px;
+                    border-color: g.granted ? Theme.accent : Theme.line;
+                    background: g.granted ? Theme.accent : transparent;
+                    Text {
+                        width: parent.width; height: parent.height;
+                        text: g.granted ? "\u{2713}" : "";
+                        color: #05141a; font-size: 12px; font-weight: 800;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    TouchArea { clicked => { root.toggle-grant(index); } }
+                }
+
+                Text {
+                    x: 42px; y: 0; width: 220px; height: 46px;
+                    text: g.username;
+                    color: g.granted ? Theme.text : Theme.muted;
+                    font-size: 12.5px;
+                    horizontal-alignment: left; vertical-alignment: center;
+                }
+
+                // 权限切换（只读 / 读写）
+                if g.granted : Rectangle {
+                    x: 300px; y: 10px; width: 120px; height: 26px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    Text {
+                        width: parent.width; height: parent.height;
+                        text: g.perm-label;
+                        color: Theme.accent;
+                        font-size: 10.5px;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    TouchArea { clicked => { root.cycle-perm(index); } }
+                }
+            }
+
+            Rectangle {
+                x: 24px; y: 452px; width: 432px; height: 1px;
+                background: Theme.line;
+            }
+            Text {
+                x: 24px; y: 462px; width: 200px; height: 18px;
+                text: "点权限标签切换 只读 / 读写";
+                color: Theme.dim; font-size: 10.5px;
+                horizontal-alignment: left; vertical-alignment: center;
+            }
+
+            Rectangle {
+                x: 264px; y: 462px; width: 88px; height: 34px;
+                border-radius: 8px; border-width: 1px; border-color: Theme.line;
+                Text { width: parent.width; height: parent.height; text: "取消"; color: Theme.muted; font-size: 11.5px; horizontal-alignment: center; vertical-alignment: center; }
+                states [ hover when g1.has-hover: { background: Theme.panel-2; } ]
+                g1 := TouchArea { clicked => { root.cancel-grants(); } }
+            }
+            Rectangle {
+                x: 364px; y: 462px; width: 92px; height: 34px;
+                border-radius: 8px; background: Theme.accent;
+                Text { width: parent.width; height: parent.height; text: "保存授权"; color: #05141a; font-size: 11.5px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
+                states [ hover when g2.has-hover: { background: Theme.accent.transparentize(0.15); } ]
+                g2 := TouchArea { clicked => { root.save-grants(); } }
             }
         }
     }
