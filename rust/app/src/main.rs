@@ -276,17 +276,20 @@ fn main() -> Result<()> {
                     .iter()
                     .filter_map(|g| cfg.user(&g.user_id).map(|u| u.username.clone()))
                     .collect();
+                let writable =
+                    ftp_studio_core::server::is_dir_writable(std::path::Path::new(&s.path));
+                let who = if names.is_empty() {
+                    "未授权任何账号".to_string()
+                } else {
+                    format!("{} 可访问", names.join(", "))
+                };
                 ShareItem {
                     id: s.id.clone().into(),
                     name: s.name.clone().into(),
                     path: s.path.clone().into(),
-                    detail: if names.is_empty() {
-                        "未授权任何账号".to_string()
-                    } else {
-                        format!("{} 可访问", names.join(", "))
-                    }
-                    .into(),
+                    detail: format!("{who} · {}", if writable { "可写" } else { "只读" }).into(),
                     enabled: s.enabled,
+                    writable,
                 }
             })
             .collect()

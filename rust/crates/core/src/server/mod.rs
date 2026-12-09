@@ -175,6 +175,24 @@ impl FtpServer {
     }
 }
 
+/// 检测目录是否可写。
+///
+/// 直接在目标目录建一个探针文件：Windows 上 `C://` 根对普通用户
+/// 只有 AppendData（能建子目录、不能建文件），所以只能实测。
+pub fn is_dir_writable(path: &Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    let probe = path.join(".ftp-studio-write-probe");
+    match std::fs::File::create(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// 求所有启用共享目录的共同盘符根。
 fn common_root(shares: &[Share]) -> Result<PathBuf> {
     let roots: Vec<PathBuf> = shares
