@@ -1680,6 +1680,7 @@ dependencies = [
  "ftp-studio-ui",
  "hex",
  "rand",
+ "serde_json",
  "slint",
  "tokio",
  "tracing",

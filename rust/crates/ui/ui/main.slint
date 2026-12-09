@@ -531,6 +531,7 @@ export component AppWindow inherits Window {
     in-out property <string> grant-share-path: "";
     in-out property <int> grant-share-index: -1;
     in-out property <bool> show-grant-dialog: false;
+    in-out property <string> server-error: "";
     callback open-grants(int);
     callback toggle-grant(int);
     callback cycle-perm(int);
@@ -631,13 +632,14 @@ export component AppWindow inherits Window {
             Text {
                 x: 33px;
                 y: parent.height - 101px;
-                width: 140px;
+                width: parent.width - 46px;
                 height: 24px;
-                text: root.server-running ? "运行中" : "未运行";
-                color: Theme.muted;
-                font-size: 11.5px;
+                text: root.server-error != "" ? root.server-error : (root.server-running ? "运行中" : "未运行");
+                color: root.server-error != "" ? Theme.red : Theme.muted;
+                font-size: 11px;
                 horizontal-alignment: left;
                 vertical-alignment: center;
+                overflow: elide;
             }
 
             // 启停按钮

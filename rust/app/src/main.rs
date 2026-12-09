@@ -53,32 +53,61 @@ impl AppState {
     }
 }
 
-/// 配置文件查找顺序（与 1.x 兼容，便于直接接管现有配置）：
-/// 1. `FTP_STUDIO_CONFIG` 环境变量
-/// 2. exe 同目录的 config.json（1.x 的行为）
-/// 3. `%APPDATA%\FTP Studio\config.json`
 /// 追加一条带时间戳的日志，最多保留 200 条。
 fn push_log(state: &mut AppState, message: impl Into<String>) {
     state.logs.insert(0, format!("{}  {}", now_hms(), message.into()));
     state.logs.truncate(200);
 }
 
+/// 判断某个配置文件是否"有内容"（至少有一个账号或共享目录）。
+///
+/// 空配置会让服务端启动直接失败（"没有可登录的账号"），
+/// 所以查找时跳过它，避免 %APPDATA% 下的空壳挡住真正的配置。
+fn config_has_content(path: &std::path::Path) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
+        .map(|c| !c.users.is_empty() || !c.shares.is_empty())
+        .unwrap_or(false)
+}
+
+/// 配置文件查找顺序（与 1.x 兼容，便于直接接管现有配置）：
+/// 1. `FTP_STUDIO_CONFIG` 环境变量
+/// 2. exe 同目录的 config.json（1.x 的行为）
+/// 3. 1.x 的安装目录（历史配置）
+/// 4. `%APPDATA%\FTP Studio\config.json`
+///
+/// 前三个位置里优先选"有内容"的；都没有内容才退回 APPDATA。
 fn config_path() -> PathBuf {
     if let Ok(p) = std::env::var("FTP_STUDIO_CONFIG") {
         return PathBuf::from(p);
     }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let candidate = dir.join("config.json");
-            if candidate.exists() {
-                return candidate;
-            }
+            candidates.push(dir.join("config.json"));
         }
     }
-    if let Ok(dir) = std::env::var("APPDATA") {
-        return PathBuf::from(dir).join("FTP Studio").join("config.json");
+    candidates.push(PathBuf::from(r"D://Win//ftp-studio//config.json"));
+    let appdata = std::env::var("APPDATA")
+        .map(|d| PathBuf::from(d).join("FTP Studio").join("config.json"))
+        .unwrap_or_else(|_| PathBuf::from("config.json"));
+
+    for c in &candidates {
+        if c.exists() && config_has_content(c) {
+            return c.clone();
+        }
     }
-    PathBuf::from("config.json")
+
+    // 没有可用的有内容配置：用 APPDATA（可写，方便用户新建）
+    if candidates.iter().any(|c| c == &appdata) || !appdata.exists() {
+        return appdata;
+    }
+    candidates
+        .into_iter()
+        .find(|c| c.exists())
+        .unwrap_or(appdata)
 }
 
 fn fmt_bytes(n: u64) -> String {
@@ -297,8 +326,13 @@ fn main() -> Result<()> {
                     s.server = Some(srv);
                     s.running = true;
                     s.started_at = Some(Instant::now());
+                    s.last_error = None;
                 }
-                Err(e) => bus.log(LogLevel::Error, format!("重启失败: {e}")),
+                Err(e) => {
+                    let msg = format!("启动失败: {e}");
+                    s.last_error = Some(msg.clone());
+                    bus.log(LogLevel::Error, msg);
+                }
             }
         }
     }
@@ -1040,6 +1074,7 @@ fn main() -> Result<()> {
                 };
                 w.set_server_running(s.running);
                 w.set_server_endpoint(s.endpoint.clone().into());
+                w.set_server_error(s.last_error.clone().unwrap_or_default().into());
                 w.set_connections(s.connections);
                 w.set_bytes_out(fmt_bytes(s.bytes_out).into());
                 w.set_bytes_in(fmt_bytes(s.bytes_in).into());
