@@ -59,6 +59,45 @@ fn push_log(state: &mut AppState, message: impl Into<String>) {
     state.logs.truncate(200);
 }
 
+/// 单实例保护：托盘常驻时再次双击 exe，不应该起第二个进程去抢 21 端口。
+#[cfg(windows)]
+mod single_instance {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    /// 返回 true 表示可以继续启动；false 表示已有实例在跑，本进程应立即退出。
+    pub fn acquire() -> bool {
+        unsafe {
+            let name: Vec<u16> = "FTPStudioSingleInstanceMutex\0".encode_utf16().collect();
+            let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+            let err = GetLastError();
+            if handle.is_null() {
+                // 创建失败不阻塞启动，最坏情况退化成多实例
+                return true;
+            }
+            if err == ERROR_ALREADY_EXISTS {
+                // 把已有窗口拉到前台
+                let cls: Vec<u16> = "Window Class\0".encode_utf16().collect();
+                let title: Vec<u16> = "FTP Studio\0".encode_utf16().collect();
+                // 不同 windows-sys 版本里 HWND 可能是 *mut c_void 或 usize，
+                // 统一先转成 isize 比较，再转回指针使用。
+                let raw = FindWindowW(cls.as_ptr(), title.as_ptr()) as isize;
+                if raw != 0 {
+                    let hwnd = raw as *mut core::ffi::c_void;
+                    ShowWindow(hwnd, SW_RESTORE);
+                    SetForegroundWindow(hwnd);
+                }
+                return false;
+            }
+            // 句柄故意不关闭：进程存活期间一直持有，保证互斥有效
+            true
+        }
+    }
+}
+
 /// 判断某个配置文件是否"有内容"（至少有一个账号或共享目录）。
 ///
 /// 空配置会让服务端启动直接失败（"没有可登录的账号"），
@@ -178,6 +217,12 @@ fn apply_dark_titlebar() {
 }
 
 fn main() -> Result<()> {
+    // 单实例：已有实例（通常在托盘）时，本次启动直接退出并激活那个窗口
+    #[cfg(windows)]
+    if !single_instance::acquire() {
+        return Ok(());
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
