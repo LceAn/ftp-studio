@@ -533,6 +533,9 @@ export component AppWindow inherits Window {
     in-out property <int> grant-share-index: -1;
     in-out property <bool> show-grant-dialog: false;
     in-out property <string> server-error: "";
+    in-out property <bool> show-exit-confirm: false;
+    callback confirm-exit();
+    callback cancel-exit();
     callback open-grants(int);
     callback toggle-grant(int);
     callback cycle-perm(int);
@@ -1617,4 +1620,90 @@ export component AppWindow inherits Window {
             }
         }
     }
+
+    // ===== 退出确认 =====
+    Rectangle {
+        visible: root.show-exit-confirm;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: #000000b0;
+
+        Rectangle {
+            x: (parent.width - 420px) / 2;
+            y: (parent.height - 200px) / 2;
+            width: 420px;
+            height: 200px;
+            border-radius: 14px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line;
+
+            Text {
+                x: 24px; y: 24px; width: 372px; height: 22px;
+                text: "FTP 服务正在运行";
+                color: Theme.text; font-size: 15px; font-weight: 650;
+                horizontal-alignment: left; vertical-alignment: center;
+            }
+            Text {
+                x: 24px; y: 56px; width: 372px; height: 44px;
+                text: "退出程序会同时停止 FTP 服务，其他设备将无法连接。";
+                color: Theme.muted; font-size: 12px;
+                horizontal-alignment: left; vertical-alignment: top;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                x: 200px; y: 130px; width: 96px; height: 38px;
+                border-radius: 8px; border-width: 1px; border-color: Theme.line;
+                Text { width: parent.width; height: parent.height; text: "继续运行"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                states [ hover when e1.has-hover: { background: Theme.panel-2; } ]
+                e1 := TouchArea { clicked => { root.cancel-exit(); } }
+            }
+            Rectangle {
+                x: 306px; y: 130px; width: 96px; height: 38px;
+                border-radius: 8px; border-width: 1px;
+                border-color: Theme.red.transparentize(0.6);
+                background: Theme.red.transparentize(0.88);
+                Text { width: parent.width; height: parent.height; text: "退出"; color: Theme.red; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
+                states [ hover when e2.has-hover: { background: Theme.red.transparentize(0.78); } ]
+                e2 := TouchArea { clicked => { root.confirm-exit(); } }
+            }
+        }
+    }
+}
+
+// ---------- 系统托盘 ----------
+// 顶层组件，不能放进 Window 里。关闭主窗口时隐藏到托盘，FTP 服务继续运行。
+export component AppTray inherits SystemTrayIcon {
+    icon: @image-url("../assets/icon_32.png");
+    tooltip: "FTP Studio";
+    title: "FTP Studio";
+
+    Menu {
+        MenuItem {
+            title: "显示主窗口";
+            activated => { root.show-window(); }
+        }
+        MenuSeparator {}
+        MenuItem {
+            title: "启动服务";
+            activated => { root.start-server(); }
+        }
+        MenuItem {
+            title: "停止服务";
+            activated => { root.stop-server(); }
+        }
+        MenuSeparator {}
+        MenuItem {
+            title: "退出 FTP Studio";
+            activated => { root.quit(); }
+        }
+    }
+
+    callback show-window();
+    callback start-server();
+    callback stop-server();
+    callback quit();
 }

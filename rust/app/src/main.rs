@@ -12,7 +12,7 @@ use ftp_studio_core::{
 };
 use ftp_studio_core::config::{Grant, Share, User};
 use ftp_studio_core::server::auth::hash_password;
-use ftp_studio_ui::{AppWindow, GrantRow, ServerItem, ShareItem, UserItem};
+use ftp_studio_ui::{AppTray, AppWindow, GrantRow, ServerItem, ShareItem, UserItem};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 /// 授权弹窗里的草稿行。
@@ -935,6 +935,65 @@ fn main() -> Result<()> {
         });
     }
 
+    // ---------- 系统托盘：关窗口不等于关服务 ----------
+    let tray = AppTray::new().ok();
+
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.window().on_close_requested(move || {
+            let (running, to_tray) = state
+                .lock()
+                .map(|s| (s.running, s.cfg.ui.minimize_to_tray))
+                .unwrap_or((false, true));
+
+            if to_tray {
+                // 隐藏窗口，进程和 FTP 服务继续跑
+                slint::CloseRequestResponse::HideWindow
+            } else if running {
+                if let Some(w) = weak.upgrade() {
+                    w.set_show_exit_confirm(true);
+                }
+                slint::CloseRequestResponse::KeepWindowShown
+            } else {
+                slint::CloseRequestResponse::HideWindow
+            }
+        });
+    }
+
+    if let Some(t) = tray.as_ref() {
+        let weak = window.as_weak();
+        t.on_show_window(move || {
+            if let Some(w) = weak.upgrade() {
+                let _ = w.show();
+                let _ = w.window().set_minimized(false);
+            }
+        });
+
+        let state_start = state.clone();
+        t.on_start_server(move || start_once(&state_start));
+
+        let state_stop = state.clone();
+        t.on_stop_server(move || stop_once(&state_stop));
+
+        t.on_quit(|| {
+            let _ = slint::quit_event_loop();
+        });
+    }
+
+    window.on_confirm_exit(|| {
+        let _ = slint::quit_event_loop();
+    });
+
+    {
+        let weak = window.as_weak();
+        window.on_cancel_exit(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_show_exit_confirm(false);
+            }
+        });
+    }
+
     #[cfg(windows)]
     {
         window.show()?;
@@ -948,6 +1007,22 @@ fn main() -> Result<()> {
     }
 
     /// 启动一次 FTP 服务端（供按钮和自动启动共用）。
+    fn stop_once(state: &Arc<Mutex<AppState>>) {
+        let mut s = match state.lock() {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        if !s.running {
+            return;
+        }
+        if let Some(mut srv) = s.server.take() {
+            srv.stop(&s.bus);
+        }
+        s.running = false;
+        s.started_at = None;
+        s.bus.log(LogLevel::Info, "FTP 服务已停止");
+    }
+
     fn start_once(state: &Arc<Mutex<AppState>>) {
         let mut s = match state.lock() {
             Ok(v) => v,

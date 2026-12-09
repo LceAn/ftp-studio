@@ -140,6 +140,12 @@ pub struct UiSettings {
     pub language: String,
     #[serde(default = "default_true")]
     pub auto_start: bool,
+    /// 关闭窗口时隐藏到系统托盘（FTP 服务继续运行）
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    /// 1.x 遗留字段，保留以免反序列化丢字段
+    #[serde(default)]
+    pub app_engine: String,
 }
 
 fn default_theme() -> String {
@@ -155,6 +161,8 @@ impl Default for UiSettings {
             theme: default_theme(),
             language: default_lang(),
             auto_start: true,
+            minimize_to_tray: true,
+            app_engine: String::new(),
         }
     }
 }
