@@ -150,13 +150,43 @@ fn parse_list_line(line: &str) -> Option<RemoteEntry> {
         return None;
     }
 
-    // Windows: 日期 时间 <DIR>|大小 名称
+    // 1) POSIX 优先：libunftp 输出形如
+    //    drwxr-xr-x  1  0  0  0  Nov 03 2025 $Recycle.Bin
+    // 首字段权限串必须像 "drwxr-xr-x"；否则下面的 Windows 分支会把
+    // owner/group 的数字误当第三列（size）去匹配。
+    {
+        let (fields, rest) = split_fields(line, 8);
+        if fields.len() == 8 {
+            let perm = fields[0];
+            let looks_posix = perm.len() >= 9
+                && matches!(perm.as_bytes()[0], b'd' | b'-' | b'l' | b'b' | b'c' | b'p' | b's')
+                && perm[1..].chars().all(|c| "rwxstST-".contains(c));
+            if looks_posix {
+                let name = rest.to_string();
+                if name.is_empty() || name == "." || name == ".." {
+                    return None;
+                }
+                // 软链接显示为 "name -> target"，只取名字
+                let name = name.split(" -> ").next().unwrap_or(&name).to_string();
+                return Some(RemoteEntry {
+                    name,
+                    is_dir: perm.starts_with('d'),
+                    size: fields[4].parse().unwrap_or(0),
+                });
+            }
+        }
+    }
+
+    // 2) Windows/IIS：日期 时间 <DIR>|大小 名称
+    //    日期字段必须只含数字和 '-'，避免把 POSIX 行误判。
     {
         let (fields, rest) = split_fields(line, 3);
-        if fields.len() == 3 && fields[0].contains('-') {
+        if fields.len() == 3
+            && fields[0].contains('-')
+            && fields[0].chars().all(|c| c.is_ascii_digit() || c == '-')
+        {
             let third = fields[2];
             let is_dir = third.eq_ignore_ascii_case("<DIR>");
-            // 第三列要么是 <DIR>，要么是纯数字大小
             if is_dir || third.parse::<u64>().is_ok() {
                 let name = rest.to_string();
                 if name.is_empty() || name == "." || name == ".." {
@@ -170,27 +200,6 @@ fn parse_list_line(line: &str) -> Option<RemoteEntry> {
                     } else {
                         third.parse().unwrap_or(0)
                     },
-                });
-            }
-        }
-    }
-
-    // POSIX: 权限串 链接数 owner group 大小 月 日 时间|年 名称
-    {
-        let (fields, rest) = split_fields(line, 8);
-        if fields.len() == 8 {
-            let perm = fields[0];
-            if perm.starts_with('d') || perm.starts_with('-') || perm.starts_with('l') {
-                let name = rest.to_string();
-                if name.is_empty() || name == "." || name == ".." {
-                    return None;
-                }
-                // 软链接显示为 "name -> target"，只取名字
-                let name = name.split(" -> ").next().unwrap_or(&name).to_string();
-                return Some(RemoteEntry {
-                    name,
-                    is_dir: perm.starts_with('d'),
-                    size: fields[4].parse().unwrap_or(0),
                 });
             }
         }
@@ -253,6 +262,20 @@ mod tests {
         assert!(!f.is_dir);
         assert_eq!(f.size, 123);
         assert_eq!(f.name, "note.txt");
+    }
+
+    #[test]
+    fn parses_libunftp_listing() {
+        // libunftp 实际输出：owner/group 都是 0，不能当 Windows 格式解析
+        let d = parse_list_line("drwxr-xr-x            1            0            0              0  Nov 03 2025 $Recycle.Bin").unwrap();
+        assert!(d.is_dir, "dir flag");
+        assert_eq!(d.name, "$Recycle.Bin");
+        assert_eq!(d.size, 0);
+
+        let f = parse_list_line("-rwxr-xr-x            1            0            0         112552 Apr 15 03:15 appverifUI.dll").unwrap();
+        assert!(!f.is_dir);
+        assert_eq!(f.name, "appverifUI.dll");
+        assert_eq!(f.size, 112552);
     }
 
     #[test]

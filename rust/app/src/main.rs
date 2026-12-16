@@ -15,6 +15,37 @@ use ftp_studio_core::server::auth::hash_password;
 use ftp_studio_ui::{AppTray, AppWindow, GrantRow, ServerItem, ShareItem, UserItem};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
+/// 文件管理器里的一行（本地或远程通用）。
+#[derive(Debug, Clone)]
+struct FsEntry {
+    name: String,
+    path: String,
+    is_dir: bool,
+    size: String,
+}
+
+/// 拼接远程 FTP 路径。
+fn join_remote(base: &str, name: &str) -> String {
+    let b = base.trim_end_matches('/');
+    if b.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("{b}/{name}")
+    }
+}
+
+/// 远程目录的上一级路径。
+fn remote_parent(path: &str) -> String {
+    let t = path.trim_end_matches('/');
+    if t.is_empty() {
+        return "/".into();
+    }
+    match t.rfind('/') {
+        Some(0) | None => "/".into(),
+        Some(i) => t[..i].to_string(),
+    }
+}
+
 /// 授权弹窗里的草稿行。
 #[derive(Debug, Clone)]
 struct GrantDraft {
@@ -43,6 +74,17 @@ struct AppState {
     logs: Vec<String>,
     grant_draft: Vec<GrantDraft>,
     grant_share_index: usize,
+    // 文件管理器
+    fs_local_path: String,
+    fs_local_entries: Vec<FsEntry>,
+    fs_local_selected: i32,
+    fs_local_version: u64,
+    fs_remote_path: String,
+    fs_remote_entries: Vec<FsEntry>,
+    fs_remote_selected: i32,
+    fs_remote_version: u64,
+    fs_conn: Option<RemoteProfile>,
+    fs_status: String,
 }
 
 impl AppState {
@@ -261,11 +303,78 @@ fn main() -> Result<()> {
         logs: Vec::new(),
         grant_draft: Vec::new(),
         grant_share_index: 0,
+        fs_local_path: String::new(),
+        fs_local_entries: Vec::new(),
+        fs_local_selected: -1,
+        fs_local_version: 0,
+        fs_remote_path: String::new(),
+        fs_remote_entries: Vec::new(),
+        fs_remote_selected: -1,
+        fs_remote_version: 0,
+        fs_conn: None,
+        fs_status: String::new(),
     }));
 
     let window = AppWindow::new()?;
     window.set_server_endpoint(endpoint.into());
     window.set_server_running(false);
+
+    // 文件管理器辅助：重新读取本地目录 / 转换远程条目 / 转成 Slint 模型
+    fn reload_local(s: &mut AppState) {
+        let path = PathBuf::from(&s.fs_local_path);
+        match client::list_local(&path) {
+            Ok(list) => {
+                s.fs_local_entries = list
+                    .into_iter()
+                    .map(|e| FsEntry {
+                        size: if e.is_dir { String::new() } else { fmt_bytes(e.size) },
+                        name: e.name,
+                        path: e.path,
+                        is_dir: e.is_dir,
+                    })
+                    .collect();
+                s.fs_local_selected = -1;
+                s.fs_local_version += 1;
+            }
+            Err(e) => {
+                s.fs_status = format!("读取本地目录失败: {e}");
+            }
+        }
+    }
+
+    fn make_remote_entries(base: &str, list: Vec<client::RemoteEntry>) -> Vec<FsEntry> {
+        list.into_iter()
+            .map(|e| {
+                let path = join_remote(base, &e.name);
+                FsEntry {
+                    size: if e.is_dir { String::new() } else { fmt_bytes(e.size) },
+                    name: e.name,
+                    path,
+                    is_dir: e.is_dir,
+                }
+            })
+            .collect()
+    }
+
+    fn to_fs_model(entries: &[FsEntry]) -> ModelRc<ftp_studio_ui::FileEntry> {
+        let items: Vec<ftp_studio_ui::FileEntry> = entries
+            .iter()
+            .map(|e| ftp_studio_ui::FileEntry {
+                name: e.name.clone().into(),
+                path: e.path.clone().into(),
+                is_dir: e.is_dir,
+                size: e.size.clone().into(),
+            })
+            .collect();
+        ModelRc::from(std::rc::Rc::new(VecModel::from(items)))
+    }
+
+    // 初始加载本地主目录
+    {
+        let mut s = state.lock().unwrap();
+        s.fs_local_path = client::dirs_home().to_string_lossy().to_string();
+        reload_local(&mut s);
+    }
 
     // ---------- 远程服务器列表 ----------
     let build_items = |cfg: &AppConfig, status: &[(String, bool)]| -> Vec<ServerItem> {
@@ -980,6 +1089,273 @@ fn main() -> Result<()> {
         });
     }
 
+    // ---------- 文件管理器回调 ----------
+    {
+        let state = state.clone();
+        window.on_fs_select_local(move |i| {
+            if let Ok(mut s) = state.lock() {
+                s.fs_local_selected = i;
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        window.on_fs_select_remote(move |i| {
+            if let Ok(mut s) = state.lock() {
+                s.fs_remote_selected = i;
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        window.on_fs_refresh(move || {
+            if let Ok(mut s) = state.lock() {
+                reload_local(&mut s);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        window.on_fs_local_open(move |path| {
+            let p = PathBuf::from(path.as_str());
+            if !p.is_dir() {
+                return;
+            }
+            if let Ok(mut s) = state.lock() {
+                s.fs_local_path = path.to_string();
+                reload_local(&mut s);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        window.on_fs_local_up(move || {
+            if let Ok(mut s) = state.lock() {
+                let cur = s.fs_local_path.clone();
+                if let Some(parent) = std::path::Path::new(&cur).parent() {
+                    s.fs_local_path = parent.to_string_lossy().to_string();
+                    reload_local(&mut s);
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_fs_open_connect(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_show_fs_connect(true);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_fs_close_connect(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_show_fs_connect(false);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let rt = rt_handle.clone();
+        let weak = window.as_weak();
+        window.on_fs_connect(move |idx| {
+            if let Some(w) = weak.upgrade() {
+                w.set_show_fs_connect(false);
+            }
+            let profile = {
+                let s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                s.cfg.profiles.get(idx as usize).cloned()
+            };
+            let Some(profile) = profile else { return };
+            if let Ok(mut s) = state.lock() {
+                s.fs_status = format!("正在连接 {}…", profile.name);
+            }
+            let state2 = state.clone();
+            rt.spawn(async move {
+                let r = client::list_dir(profile.clone(), "/".to_string()).await;
+                if let Ok(mut s) = state2.lock() {
+                    match r {
+                        Ok(list) => {
+                            s.fs_conn = Some(profile.clone());
+                            s.fs_remote_path = "/".into();
+                            s.fs_remote_entries = make_remote_entries("/", list);
+                            s.fs_remote_selected = -1;
+                            s.fs_remote_version += 1;
+                            s.fs_status = format!("已连接 {}", profile.name);
+                        }
+                        Err(e) => {
+                            s.fs_conn = None;
+                            s.fs_status = format!("连接失败: {e}");
+                        }
+                    }
+                }
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let rt = rt_handle.clone();
+        window.on_fs_remote_open(move |path| {
+            let profile = state.lock().ok().and_then(|s| s.fs_conn.clone());
+            let Some(profile) = profile else { return };
+            let path = path.to_string();
+            let state2 = state.clone();
+            rt.spawn(async move {
+                let r = client::list_dir(profile.clone(), path.clone()).await;
+                if let Ok(mut s) = state2.lock() {
+                    match r {
+                        Ok(list) => {
+                            s.fs_remote_path = path.clone();
+                            s.fs_remote_entries = make_remote_entries(&path, list);
+                            s.fs_remote_selected = -1;
+                            s.fs_remote_version += 1;
+                        }
+                        Err(e) => s.fs_status = format!("列目录失败: {e}"),
+                    }
+                }
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let rt = rt_handle.clone();
+        window.on_fs_remote_up(move || {
+            let (profile, cur) = match state.lock() {
+                Ok(s) => (s.fs_conn.clone(), s.fs_remote_path.clone()),
+                Err(_) => return,
+            };
+            let Some(profile) = profile else { return };
+            let parent = remote_parent(&cur);
+            let state2 = state.clone();
+            rt.spawn(async move {
+                let r = client::list_dir(profile.clone(), parent.clone()).await;
+                if let Ok(mut s) = state2.lock() {
+                    match r {
+                        Ok(list) => {
+                            s.fs_remote_path = parent.clone();
+                            s.fs_remote_entries = make_remote_entries(&parent, list);
+                            s.fs_remote_selected = -1;
+                            s.fs_remote_version += 1;
+                        }
+                        Err(e) => s.fs_status = format!("列目录失败: {e}"),
+                    }
+                }
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let rt = rt_handle.clone();
+        window.on_fs_upload(move || {
+            let (profile, remote_dir, entry) = {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                let Some(profile) = s.fs_conn.clone() else {
+                    s.fs_status = "未连接远程服务器".into();
+                    return;
+                };
+                let Some(entry) = s
+                    .fs_local_entries
+                    .get(s.fs_local_selected.max(0) as usize)
+                    .cloned()
+                else {
+                    s.fs_status = "先在左侧选一个文件".into();
+                    return;
+                };
+                (profile, s.fs_remote_path.clone(), entry)
+            };
+            if entry.is_dir {
+                if let Ok(mut s) = state.lock() {
+                    s.fs_status = "只能上传文件，暂不支持目录".into();
+                }
+                return;
+            }
+            let remote = join_remote(&remote_dir, &entry.name);
+            if let Ok(mut s) = state.lock() {
+                s.fs_status = format!("正在上传 {}…", entry.name);
+            }
+            let state2 = state.clone();
+            let remote2 = remote.clone();
+            let remote_dir2 = remote_dir.clone();
+            rt.spawn(async move {
+                let r = client::upload(profile.clone(), PathBuf::from(&entry.path), remote2).await;
+                if let Ok(mut s) = state2.lock() {
+                    match r {
+                        Ok(n) => s.fs_status = format!("已上传 {} ({})", entry.name, fmt_bytes(n)),
+                        Err(e) => s.fs_status = format!("上传失败: {e}"),
+                    }
+                }
+                match client::list_dir(profile.clone(), remote_dir2.clone()).await {
+                    Ok(list) => {
+                        let n = list.len();
+                        if let Ok(mut s) = state2.lock() {
+                            s.fs_remote_entries = make_remote_entries(&remote_dir2, list);
+                            s.fs_remote_version += 1;
+                        }
+                        tracing::info!("上传后刷新远程列表: {n} 项, version={}", state2.lock().map(|s| s.fs_remote_version).unwrap_or(0));
+                    }
+                    Err(e) => tracing::warn!("上传后刷新远程列表失败: {e}"),
+                }
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let rt = rt_handle.clone();
+        window.on_fs_download(move || {
+            let (profile, local_dir, entry) = {
+                let mut s = match state.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+                let Some(profile) = s.fs_conn.clone() else {
+                    s.fs_status = "未连接远程服务器".into();
+                    return;
+                };
+                let Some(entry) = s
+                    .fs_remote_entries
+                    .get(s.fs_remote_selected.max(0) as usize)
+                    .cloned()
+                else {
+                    s.fs_status = "先在右侧选一个文件".into();
+                    return;
+                };
+                (profile, s.fs_local_path.clone(), entry)
+            };
+            if entry.is_dir {
+                if let Ok(mut s) = state.lock() {
+                    s.fs_status = "只能下载文件，暂不支持目录".into();
+                }
+                return;
+            }
+            let local = PathBuf::from(&local_dir).join(&entry.name);
+            if let Ok(mut s) = state.lock() {
+                s.fs_status = format!("正在下载 {}…", entry.name);
+            }
+            let state2 = state.clone();
+            let entry_name = entry.name.clone();
+            let local2 = local.clone();
+            rt.spawn(async move {
+                let r = client::download(profile, entry.path, local2).await;
+                if let Ok(mut s) = state2.lock() {
+                    match r {
+                        Ok(n) => {
+                            s.fs_status = format!("已下载 {} ({})", entry_name, fmt_bytes(n));
+                            reload_local(&mut s);
+                        }
+                        Err(e) => s.fs_status = format!("下载失败: {e}"),
+                    }
+                }
+            });
+        });
+    }
+
     // ---------- 系统托盘：关窗口不等于关服务 ----------
     let tray = AppTray::new().ok();
 
@@ -1185,6 +1561,8 @@ fn main() -> Result<()> {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let mut last_fs_local_v = 0u64;
+        let mut last_fs_remote_v = 0u64;
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -1202,6 +1580,29 @@ fn main() -> Result<()> {
                 w.set_bytes_out(fmt_bytes(s.bytes_out).into());
                 w.set_bytes_in(fmt_bytes(s.bytes_in).into());
                 w.set_uptime(fmt_uptime(s.uptime_secs()).into());
+                // 文件管理器：字符串/选中状态直接同步
+                w.set_fs_local_path(s.fs_local_path.clone().into());
+                w.set_fs_local_selected(s.fs_local_selected);
+                w.set_fs_remote_path(s.fs_remote_path.clone().into());
+                w.set_fs_remote_selected(s.fs_remote_selected);
+                w.set_fs_remote_connected(s.fs_conn.is_some());
+                w.set_fs_remote_name(
+                    s.fs_conn
+                        .as_ref()
+                        .map(|p| format!("{}  ({}:{})", p.name, p.host, p.port))
+                        .unwrap_or_default()
+                        .into(),
+                );
+                w.set_fs_status(s.fs_status.clone().into());
+                // 列表只在版本变化时重建，避免每 400ms 重置滚动位置
+                if s.fs_local_version != last_fs_local_v {
+                    last_fs_local_v = s.fs_local_version;
+                    w.set_fs_local_entries(to_fs_model(&s.fs_local_entries));
+                }
+                if s.fs_remote_version != last_fs_remote_v {
+                    last_fs_remote_v = s.fs_remote_version;
+                    w.set_fs_remote_entries(to_fs_model(&s.fs_remote_entries));
+                }
                 let log_model: VecModel<slint::SharedString> = VecModel::from(
                     s.logs
                         .iter()

@@ -165,6 +165,59 @@ export struct UserItem {
     disabled: bool,
 }
 
+export struct FileEntry {
+    name: string,
+    path: string,
+    is-dir: bool,
+    size: string,
+}
+
+// 文件列表行
+component FsRow inherits Rectangle {
+    in property <FileEntry> entry;
+    in property <bool> selected: false;
+    callback clicked();
+    callback activated();
+
+    height: 32px;
+    background: root.selected ? Theme.accent.transparentize(0.86)
+        : (hover.has-hover ? Theme.panel-2 : transparent);
+
+    // 图标：文件夹用折角块，文件用纸片轮廓
+    if root.entry.is-dir : Path {
+        x: 8px; y: 8px; width: 16px; height: 16px;
+        viewbox-width: 16; viewbox-height: 16;
+        commands: "M1.5 3.5 L6 3.5 L7.5 5 L14.5 5 L14.5 13.5 L1.5 13.5 Z";
+        fill: Theme.accent.transparentize(0.35);
+        stroke: Theme.accent; stroke-width: 1px;
+    }
+    if !root.entry.is-dir : Rectangle {
+        x: 11px; y: 8px; width: 11px; height: 15px;
+        border-radius: 2px; border-width: 1px;
+        border-color: Theme.muted; background: transparent;
+    }
+
+    Text {
+        x: 30px; y: 0; width: parent.width - 110px; height: parent.height;
+        text: root.entry.name;
+        color: root.entry.is-dir ? Theme.text : Theme.muted;
+        font-size: 12px;
+        horizontal-alignment: left; vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 78px; y: 0; width: 70px; height: parent.height;
+        text: root.entry.size;
+        color: Theme.dim; font-size: 10.5px; font-family: "Consolas";
+        horizontal-alignment: right; vertical-alignment: center;
+    }
+
+    hover := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.activated(); }
+    }
+}
+
 export struct GrantRow {
     username: string,
     granted: bool,
@@ -554,6 +607,29 @@ export component AppWindow inherits Window {
     callback open-add-server();
     callback submit-add-server();
     callback cancel-add-server();
+    // 文件管理器
+    in-out property <[FileEntry]> fs-local-entries: [];
+    in-out property <[FileEntry]> fs-remote-entries: [];
+    in-out property <string> fs-local-path: "";
+    in-out property <string> fs-remote-path: "";
+    in-out property <int> fs-local-selected: -1;
+    in-out property <int> fs-remote-selected: -1;
+    in-out property <bool> fs-remote-connected: false;
+    in-out property <string> fs-remote-name: "";
+    in-out property <string> fs-status: "";
+    in-out property <bool> show-fs-connect: false;
+    callback fs-refresh();
+    callback fs-local-open(string);
+    callback fs-local-up();
+    callback fs-remote-open(string);
+    callback fs-remote-up();
+    callback fs-upload();
+    callback fs-download();
+    callback fs-open-connect();
+    callback fs-connect(int);
+    callback fs-close-connect();
+    callback fs-select-local(int);
+    callback fs-select-remote(int);
 
     HorizontalLayout {
         spacing: 0;
@@ -617,11 +693,12 @@ export component AppWindow inherits Window {
                 spacing: 2px;
 
                 NavItem { icon: "\u{E80F}"; label: "概览"; active: root.current-page == 0; clicked => { root.current-page = 0; } }
-                NavItem { icon: "\u{E968}"; label: "服务器"; active: root.current-page == 1; clicked => { root.current-page = 1; } }
-                NavItem { icon: "\u{E8B7}"; label: "共享目录"; active: root.current-page == 2; clicked => { root.current-page = 2; } }
-                NavItem { icon: "\u{E77B}"; label: "账号"; active: root.current-page == 3; clicked => { root.current-page = 3; } }
-                NavItem { icon: "\u{E8FD}"; label: "日志"; active: root.current-page == 4; clicked => { root.current-page = 4; } }
-                NavItem { icon: "\u{E713}"; label: "设置"; active: root.current-page == 5; clicked => { root.current-page = 5; } }
+                NavItem { icon: "\u{E8B7}"; label: "文件"; active: root.current-page == 1; clicked => { root.current-page = 1; } }
+                NavItem { icon: "\u{E968}"; label: "服务器"; active: root.current-page == 2; clicked => { root.current-page = 2; } }
+                NavItem { icon: "\u{E8B7}"; label: "共享目录"; active: root.current-page == 3; clicked => { root.current-page = 3; } }
+                NavItem { icon: "\u{E77B}"; label: "账号"; active: root.current-page == 4; clicked => { root.current-page = 4; } }
+                NavItem { icon: "\u{E8FD}"; label: "日志"; active: root.current-page == 5; clicked => { root.current-page = 5; } }
+                NavItem { icon: "\u{E713}"; label: "设置"; active: root.current-page == 6; clicked => { root.current-page = 6; } }
             }
 
             // 底部状态
@@ -718,10 +795,11 @@ export component AppWindow inherits Window {
                     width: parent.width - 52px;
                     height: 24px;
                     text: root.current-page == 0 ? "概览"
-                        : root.current-page == 1 ? "服务器"
-                        : root.current-page == 2 ? "共享目录"
-                        : root.current-page == 3 ? "账号"
-                        : root.current-page == 4 ? "日志"
+                        : root.current-page == 1 ? "文件"
+                        : root.current-page == 2 ? "服务器"
+                        : root.current-page == 3 ? "共享目录"
+                        : root.current-page == 4 ? "账号"
+                        : root.current-page == 5 ? "日志"
                         : "设置";
                     color: Theme.text;
                     font-size: 18px;
@@ -735,10 +813,11 @@ export component AppWindow inherits Window {
                     width: parent.width - 52px;
                     height: 16px;
                     text: root.current-page == 0 ? "服务器实时状态与传输统计"
-                        : root.current-page == 1 ? "本地服务与远程连接"
-                        : root.current-page == 2 ? "以目录为主体分配账号与权限"
-                        : root.current-page == 3 ? "管理登录账号"
-                        : root.current-page == 4 ? "实时事件流"
+                        : root.current-page == 1 ? "本地与远程文件管理"
+                        : root.current-page == 2 ? "本地服务与远程连接"
+                        : root.current-page == 3 ? "以目录为主体分配账号与权限"
+                        : root.current-page == 4 ? "管理登录账号"
+                        : root.current-page == 5 ? "实时事件流"
                         : "服务器参数";
                     color: Theme.muted;
                     font-size: 11.5px;
@@ -858,13 +937,218 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // 内容区：远程服务器
+            // 内容区：文件
             ScrollView {
                 x: 0;
                 y: 76px;
                 width: parent.width;
                 height: parent.height - 76px;
                 visible: root.current-page == 1;
+
+                VerticalLayout {
+                    padding-left: Theme.pad;
+                    padding-right: Theme.pad;
+                    padding-top: 22px;
+                    padding-bottom: 22px;
+                    spacing: 12px;
+
+                    // 顶部工具栏
+                    Rectangle {
+                        height: 56px;
+                        border-radius: Theme.radius;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        Text {
+                            x: 20px; y: 9px; width: 200px; height: 15px;
+                            text: "远程连接";
+                            color: Theme.muted; font-size: 10.5px;
+                            horizontal-alignment: left; vertical-alignment: center;
+                        }
+                        Text {
+                            x: 20px; y: 26px; width: parent.width - 320px; height: 18px;
+                            text: root.fs-remote-connected ? root.fs-remote-name : "未连接 — 选择一台服务器开始浏览";
+                            color: root.fs-remote-connected ? Theme.text : Theme.dim;
+                            font-size: 12.5px;
+                            horizontal-alignment: left; vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        // 刷新
+                        Rectangle {
+                            x: parent.width - 236px; y: 12px; width: 74px; height: 32px;
+                            border-radius: 8px; border-width: 1px; border-color: Theme.line;
+                            Text { width: parent.width; height: parent.height; text: "刷新"; color: Theme.muted; font-size: 11.5px; horizontal-alignment: center; vertical-alignment: center; }
+                            states [ hover when rf.has-hover: { background: Theme.panel-2; } ]
+                            animate background { duration: 120ms; }
+                            rf := TouchArea { clicked => { root.fs-refresh(); } }
+                        }
+
+                        // 选择服务器 / 切换
+                        Rectangle {
+                            x: parent.width - 152px; y: 12px; width: 132px; height: 32px;
+                            border-radius: 8px;
+                            background: root.fs-remote-connected ? Theme.panel-2 : Theme.accent;
+                            border-width: 1px;
+                            border-color: root.fs-remote-connected ? Theme.line : transparent;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                text: root.fs-remote-connected ? "切换服务器" : "选择服务器";
+                                color: root.fs-remote-connected ? Theme.muted : #05141a;
+                                font-size: 11.5px; font-weight: 600;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            states [ hover when sc.has-hover: { background: root.fs-remote-connected ? Theme.panel-2 : Theme.accent.transparentize(0.15); } ]
+                            animate background { duration: 120ms; }
+                            sc := TouchArea { clicked => { root.fs-open-connect(); } }
+                        }
+                    }
+
+                    // 双栏
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        // 本地
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 470px;
+                            border-radius: Theme.radius;
+                            background: Theme.panel;
+                            border-width: 1px;
+                            border-color: Theme.line;
+
+                            Text {
+                                x: 16px; y: 10px; width: 80px; height: 16px;
+                                text: "本地";
+                                color: Theme.accent; font-size: 11px; font-weight: 600;
+                                horizontal-alignment: left; vertical-alignment: center;
+                            }
+                            Text {
+                                x: 16px; y: 28px; width: parent.width - 68px; height: 16px;
+                                text: root.fs-local-path;
+                                color: Theme.muted; font-size: 10px; font-family: "Consolas";
+                                horizontal-alignment: left; vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Rectangle {
+                                x: parent.width - 44px; y: 12px; width: 32px; height: 28px;
+                                border-radius: 6px; border-width: 1px; border-color: Theme.line;
+                                Text { width: parent.width; height: parent.height; text: "↑"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                                states [ hover when lu.has-hover: { background: Theme.panel-2; } ]
+                                lu := TouchArea { clicked => { root.fs-local-up(); } }
+                            }
+
+                            ScrollView {
+                                x: 4px; y: 50px; width: parent.width - 8px; height: parent.height - 54px;
+                                VerticalLayout {
+                                    for e[i] in root.fs-local-entries : FsRow {
+                                        entry: e;
+                                        selected: i == root.fs-local-selected;
+                                        clicked => { root.fs-select-local(i); }
+                                        activated => { root.fs-local-open(e.path); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 传输按钮
+                        VerticalLayout {
+                            width: 44px;
+                            alignment: center;
+                            spacing: 6px;
+
+                            Rectangle {
+                                width: 40px; height: 40px;
+                                border-radius: 8px;
+                                background: Theme.panel;
+                                border-width: 1px; border-color: Theme.line;
+                                Text { width: parent.width; height: parent.height; text: "↑"; color: Theme.accent; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+                                states [ hover when upb.has-hover: { background: Theme.panel-2; } ]
+                                upb := TouchArea { clicked => { root.fs-upload(); } }
+                            }
+                            Text { text: "上传"; color: Theme.dim; font-size: 9.5px; horizontal-alignment: center; }
+                            Rectangle {
+                                width: 40px; height: 40px;
+                                border-radius: 8px;
+                                background: Theme.panel;
+                                border-width: 1px; border-color: Theme.line;
+                                Text { width: parent.width; height: parent.height; text: "↓"; color: Theme.accent; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+                                states [ hover when dnb.has-hover: { background: Theme.panel-2; } ]
+                                dnb := TouchArea { clicked => { root.fs-download(); } }
+                            }
+                            Text { text: "下载"; color: Theme.dim; font-size: 9.5px; horizontal-alignment: center; }
+                        }
+
+                        // 远程
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 470px;
+                            border-radius: Theme.radius;
+                            background: Theme.panel;
+                            border-width: 1px;
+                            border-color: Theme.line;
+
+                            Text {
+                                x: 16px; y: 10px; width: 80px; height: 16px;
+                                text: "远程";
+                                color: Theme.accent; font-size: 11px; font-weight: 600;
+                                horizontal-alignment: left; vertical-alignment: center;
+                            }
+                            Text {
+                                x: 16px; y: 28px; width: parent.width - 68px; height: 16px;
+                                text: root.fs-remote-connected ? root.fs-remote-path : "";
+                                color: Theme.muted; font-size: 10px; font-family: "Consolas";
+                                horizontal-alignment: left; vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if root.fs-remote-connected : Rectangle {
+                                x: parent.width - 44px; y: 12px; width: 32px; height: 28px;
+                                border-radius: 6px; border-width: 1px; border-color: Theme.line;
+                                Text { width: parent.width; height: parent.height; text: "↑"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                                states [ hover when ru.has-hover: { background: Theme.panel-2; } ]
+                                ru := TouchArea { clicked => { root.fs-remote-up(); } }
+                            }
+
+                            if root.fs-remote-connected : ScrollView {
+                                x: 4px; y: 50px; width: parent.width - 8px; height: parent.height - 54px;
+                                VerticalLayout {
+                                    for e[i] in root.fs-remote-entries : FsRow {
+                                        entry: e;
+                                        selected: i == root.fs-remote-selected;
+                                        clicked => { root.fs-select-remote(i); }
+                                        activated => { root.fs-remote-open(e.path); }
+                                    }
+                                }
+                            }
+
+                            if !root.fs-remote-connected : Text {
+                                x: 0; y: 0; width: parent.width; height: parent.height;
+                                text: "未连接远程服务器";
+                                color: Theme.dim; font-size: 12px;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // 状态条
+                    if root.fs-status != "" : Text {
+                        height: 22px;
+                        text: root.fs-status;
+                        color: Theme.muted; font-size: 11px;
+                        horizontal-alignment: left; vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // 内容区：远程服务器
+            ScrollView {
+                x: 0;
+                y: 76px;
+                width: parent.width;
+                height: parent.height - 76px;
+                visible: root.current-page == 2;
 
                 VerticalLayout {
                     padding-left: Theme.pad;
@@ -977,7 +1261,7 @@ export component AppWindow inherits Window {
                 y: 76px;
                 width: parent.width;
                 height: parent.height - 76px;
-                visible: root.current-page == 2;
+                visible: root.current-page == 3;
 
                 VerticalLayout {
                     padding-left: Theme.pad;
@@ -1063,7 +1347,7 @@ export component AppWindow inherits Window {
                 y: 76px;
                 width: parent.width;
                 height: parent.height - 76px;
-                visible: root.current-page == 3;
+                visible: root.current-page == 4;
 
                 VerticalLayout {
                     padding-left: Theme.pad;
@@ -1147,7 +1431,7 @@ export component AppWindow inherits Window {
                 y: 76px;
                 width: parent.width;
                 height: parent.height - 76px;
-                visible: root.current-page == 5;
+                visible: root.current-page == 6;
 
                 VerticalLayout {
                     padding-left: Theme.pad;
@@ -1245,7 +1529,7 @@ export component AppWindow inherits Window {
                 y: 76px;
                 width: parent.width;
                 height: parent.height - 76px;
-                visible: root.current-page == 4;
+                visible: root.current-page == 5;
 
                 VerticalLayout {
                     padding-left: Theme.pad;
@@ -1672,6 +1956,79 @@ export component AppWindow inherits Window {
             }
         }
     }
+
+    // ===== 选择服务器弹窗（文件页用） =====
+    Rectangle {
+        visible: root.show-fs-connect;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: #000000a8;
+
+        Rectangle {
+            x: (parent.width - 440px) / 2;
+            y: (parent.height - 420px) / 2;
+            width: 440px;
+            height: 420px;
+            border-radius: 14px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line;
+
+            Text {
+                x: 24px; y: 18px; width: 360px; height: 20px;
+                text: "选择服务器";
+                color: Theme.text; font-size: 14.5px; font-weight: 650;
+                horizontal-alignment: left; vertical-alignment: center;
+            }
+            Text {
+                x: 24px; y: 40px; width: 380px; height: 16px;
+                text: "连接后即可浏览并传输文件";
+                color: Theme.muted; font-size: 10.5px;
+                horizontal-alignment: left; vertical-alignment: center;
+            }
+
+            if root.servers.length == 0 : Text {
+                x: 24px; y: 180px; width: 392px; height: 20px;
+                text: "还没有服务器，去「服务器」页添加";
+                color: Theme.dim; font-size: 12px;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+
+            for srv[i] in root.servers : Rectangle {
+                x: 20px; y: 66px + i * 52px; width: 400px; height: 44px;
+                border-radius: 8px;
+                background: Theme.bg-soft;
+                border-width: 1px;
+                border-color: Theme.line;
+
+                Text {
+                    x: 14px; y: 6px; width: 360px; height: 16px;
+                    text: srv.name;
+                    color: Theme.text; font-size: 12.5px;
+                    horizontal-alignment: left; vertical-alignment: center;
+                }
+                Text {
+                    x: 14px; y: 24px; width: 360px; height: 14px;
+                    text: srv.address;
+                    color: Theme.muted; font-size: 10px; font-family: "Consolas";
+                    horizontal-alignment: left; vertical-alignment: center;
+                }
+                states [ hover when svt.has-hover: { background: Theme.panel-2; } ]
+                animate background { duration: 120ms; }
+                svt := TouchArea { clicked => { root.fs-connect(i); } }
+            }
+
+            Rectangle {
+                x: 344px; y: 372px; width: 76px; height: 32px;
+                border-radius: 8px; border-width: 1px; border-color: Theme.line;
+                Text { width: parent.width; height: parent.height; text: "取消"; color: Theme.muted; font-size: 11.5px; horizontal-alignment: center; vertical-alignment: center; }
+                states [ hover when cvt.has-hover: { background: Theme.panel-2; } ]
+                cvt := TouchArea { clicked => { root.fs-close-connect(); } }
+            }
+        }
+    }
 }
 
 // ---------- 系统托盘 ----------
@@ -1706,4 +2063,5 @@ export component AppTray inherits SystemTrayIcon {
     callback start-server();
     callback stop-server();
     callback quit();
+
 }
