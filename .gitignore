@@ -226,6 +226,8 @@ __marimo__/
 config.json
 config.json.tmp
 config.backup-*.json
+*.before-restore-*.json
+.*.json.*.tmp
 testdata/
 
 

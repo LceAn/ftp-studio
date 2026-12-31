@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 import uvicorn
 
@@ -32,7 +33,7 @@ def free_port(start: int = 8765) -> int:
     raise RuntimeError("找不到可用端口")
 
 
-def ensure_default_user(cfg: AppConfig) -> None:
+def ensure_default_user(cfg: AppConfig, path: Path = CONFIG_PATH) -> None:
     """首次运行创建默认账号，避免用户不知道怎么登录。"""
     if cfg.users:
         return
@@ -46,13 +47,16 @@ def ensure_default_user(cfg: AppConfig) -> None:
             description="默认管理员账号，请尽快修改密码",
         )
     )
-    cfg.save()
+    cfg.save(path)
 
 
-def run(cfg: AppConfig, browser: bool = False, no_server: bool = False, engine: str = "edge") -> None:
+def run(
+    cfg: AppConfig, browser: bool = False, no_server: bool = False, engine: str = "edge",
+    config_path: Path = CONFIG_PATH,
+) -> None:
     bus = EventBus()
     manager = FTPManager(cfg, bus)
-    app = create_app(cfg, manager, bus)
+    app = create_app(cfg, manager, bus, config_path=config_path)
     port = free_port()
     url = f"http://127.0.0.1:{port}"
 
@@ -265,8 +269,6 @@ def main() -> None:
 
     path = CONFIG_PATH
     if args.config:
-        from pathlib import Path
-
         path = Path(args.config)
 
     if args.reset_password:
@@ -287,10 +289,10 @@ def main() -> None:
         return
 
     cfg = AppConfig.load(path)
-    ensure_default_user(cfg)
+    ensure_default_user(cfg, path)
     # --engine 默认 edge；配置里也可以放 app_engine
     cfg.ui.app_engine = args.engine
-    run(cfg, browser=args.browser, no_server=args.no_server, engine=args.engine)
+    run(cfg, browser=args.browser, no_server=args.no_server, engine=args.engine, config_path=path)
 
 
 if __name__ == "__main__":

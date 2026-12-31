@@ -78,7 +78,7 @@ pub async fn download(
 ) -> Result<u64> {
     tokio::task::spawn_blocking(move || {
         let mut ftp = connect(&profile)?;
-        let mut cursor = ftp
+        let cursor = ftp
             .retr_as_buffer(&remote_path)
             .with_context(|| format!("下载 {remote_path} 失败"))?;
         let data = cursor.into_inner();

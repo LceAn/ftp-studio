@@ -1,5 +1,7 @@
 //! 配置模型。兼容 1.0（Python 版）的 config.json 格式，可直接导入。
 
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -128,7 +130,8 @@ impl ServerSettings {
     /// 解析被动端口段。
     pub fn passive_port_range(&self) -> Option<(u16, u16)> {
         let (a, b) = self.passive_ports.split_once('-')?;
-        Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+        let (a, b) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+        (a > 0 && a <= b).then_some((a, b))
     }
 }
 
@@ -144,8 +147,12 @@ pub struct UiSettings {
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
     /// 1.x 遗留字段，保留以免反序列化丢字段
-    #[serde(default)]
+    #[serde(default = "default_engine")]
     pub app_engine: String,
+}
+
+fn default_engine() -> String {
+    "edge".into()
 }
 
 fn default_theme() -> String {
@@ -162,7 +169,7 @@ impl Default for UiSettings {
             language: default_lang(),
             auto_start: true,
             minimize_to_tray: true,
-            app_engine: String::new(),
+            app_engine: default_engine(),
         }
     }
 }
@@ -198,6 +205,9 @@ pub struct AppConfig {
     pub shares: Vec<Share>,
     #[serde(default)]
     pub profiles: Vec<RemoteProfile>,
+    /// 保留 Python 版的 log_level 和其他扩展项。
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 fn default_version() -> u32 {
@@ -213,6 +223,7 @@ impl Default for AppConfig {
             users: Vec::new(),
             shares: Vec::new(),
             profiles: Vec::new(),
+            extra: BTreeMap::new(),
         }
     }
 }
@@ -224,20 +235,97 @@ impl AppConfig {
             cfg.save(path)?;
             return Ok(cfg);
         }
+        Self::read_existing(path)
+    }
+
+    fn read_existing(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)?;
-        let cfg: Self = serde_json::from_str(&text)
-            .map_err(|e| anyhow::anyhow!("配置文件 {} 解析失败: {e}", path.display()))?;
+        let mut cfg: Self = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+            .map_err(|e| anyhow::anyhow!("配置解析失败，位于第 {} 行", e.line()))?;
+        if cfg.ui.app_engine.is_empty() {
+            cfg.ui.app_engine = default_engine();
+        }
+        cfg.validate()?;
         Ok(cfg)
     }
 
-    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+    pub fn validate(&self) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        ensure!(
+            self.version == 2,
+            "请先在 Python 版迁移旧配置，或使用对应版本"
+        );
+        ensure!(self.server.port != 0, "监听端口不能为零");
+        ensure!(
+            self.server.passive_ports.trim().is_empty()
+                || self.server.passive_port_range().is_some(),
+            "被动端口范围无效"
+        );
+        let mut ids = HashSet::new();
+        let mut usernames = HashSet::new();
+        for user in &self.users {
+            ensure!(
+                !user.id.trim().is_empty()
+                    && !user.username.trim().is_empty()
+                    && ids.insert(user.id.as_str())
+                    && usernames.insert(user.username.as_str()),
+                "账号编号和用户名不能为空或重复"
+            );
         }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
-        std::fs::rename(tmp, path)?;
+        let mut share_ids = HashSet::new();
+        for share in &self.shares {
+            ensure!(
+                !share.id.trim().is_empty()
+                    && !share.name.trim().is_empty()
+                    && !share.path.trim().is_empty()
+                    && share_ids.insert(share.id.as_str()),
+                "请检查目录编号、名称和路径"
+            );
+            let mut assigned = HashSet::new();
+            for grant in &share.grants {
+                ensure!(
+                    ids.contains(grant.user_id.as_str()) && assigned.insert(grant.user_id.as_str()),
+                    "共享目录引用了未知账号或重复授权"
+                );
+                ensure!(
+                    grant
+                        .permissions
+                        .chars()
+                        .all(|c| PERMISSION_BITS.contains(c)),
+                    "请检查共享目录权限"
+                );
+            }
+        }
+        let mut names = HashSet::new();
+        for account in self.ftp_accounts() {
+            ensure!(names.insert(account.ftp_username), "生成的 FTP 登录名重复");
+        }
         Ok(())
+    }
+
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        self.validate()?;
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer_pretty(&mut tmp, self)?;
+        tmp.flush()?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(path)?;
+        Ok(())
+    }
+
+    /// 编辑期间已有其他客户端保存时，不用旧界面的整份配置覆盖新文件。
+    pub fn save_if_unchanged(&self, path: &Path, previous: &Self) -> anyhow::Result<()> {
+        let current = Self::read_existing(path)?;
+        anyhow::ensure!(
+            serde_json::to_value(&current)? == serde_json::to_value(previous)?,
+            "配置已在外部修改，请重新打开应用后再保存"
+        );
+        self.save(path)
     }
 
     pub fn user(&self, id: &str) -> Option<&User> {
@@ -254,14 +342,15 @@ impl AppConfig {
     /// 第一个 share 用原用户名，后续用 `用户名_2`、`用户名_3`……
     /// 保证老客户端配置不变。
     pub fn ftp_accounts(&self) -> Vec<FtpAccount> {
-        let mut seen: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+        let users: HashMap<&str, &User> = self.users.iter().map(|u| (u.id.as_str(), u)).collect();
+        let mut seen: HashMap<&str, u32> = HashMap::new();
         let mut out = Vec::new();
         for share in &self.shares {
             if !share.enabled {
                 continue;
             }
             for grant in &share.grants {
-                let Some(user) = self.user(&grant.user_id) else {
+                let Some(user) = users.get(grant.user_id.as_str()) else {
                     continue;
                 };
                 if user.disabled {
@@ -356,6 +445,62 @@ mod tests {
                 },
             ],
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn incompatible_data_never_replaces_a_valid_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("配置.json");
+        let mut cfg = sample();
+        cfg.save(&path).unwrap();
+        let old = std::fs::read(&path).unwrap();
+        cfg.users[1].username = "alice_2".into();
+        assert!(cfg.save(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), old);
+        cfg = sample();
+        cfg.shares[0].grants[0].user_id = "missing".into();
+        assert!(cfg.save(&path).is_err());
+        cfg = sample();
+        cfg.shares[1].grants[0].permissions = "x".into();
+        assert!(cfg.save(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), old);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn preserves_python_fields_and_honors_external_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("跨版本.json");
+        let mut data = serde_json::to_value(sample()).unwrap();
+        data["log_level"] = "DEBUG".into();
+        std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let first = AppConfig::load(&path).unwrap();
+        let mut second = first.clone();
+        second.server.port = 21777;
+        second.save(&path).unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored["log_level"], "DEBUG");
+        assert_ne!(stored["ui"]["app_engine"], "");
+        assert_eq!(stored["server"]["port"], 21777);
+        assert!(first.save_if_unchanged(&path, &first).is_err());
+        assert_eq!(AppConfig::load(&path).unwrap().server.port, 21777);
+        first.save_if_unchanged(&path, &second).unwrap();
+        assert_eq!(AppConfig::load(&path).unwrap().server.port, 21);
+        std::fs::remove_file(&path).unwrap();
+        assert!(second.save_if_unchanged(&path, &first).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn invalid_ranges_are_not_silently_accepted() {
+        for input in ["0-1", "3-2", "9-99999", "80"] {
+            let settings = ServerSettings {
+                passive_ports: input.into(),
+                ..Default::default()
+            };
+            assert_eq!(settings.passive_port_range(), None);
         }
     }
 

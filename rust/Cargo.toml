@@ -5,7 +5,7 @@ resolver = "2"
 [workspace.package]
 version = "2.0.0-alpha.1"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.95"
 license = "MIT"
 
 [workspace.dependencies]
@@ -27,3 +27,6 @@ strip = true
 [patch.crates-io]
 # 本地修复：共享目录等于卷根时 enter() 的 open_dir("") 失败
 unftp-sbe-fs = { path = "vendor/unftp-sbe-fs" }
+
+# 上传结束后回复 TLS 关闭通知，详见 vendor/libunftp/LOCAL.md
+libunftp = { path = "vendor/libunftp" }

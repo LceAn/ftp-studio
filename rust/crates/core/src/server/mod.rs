@@ -96,6 +96,12 @@ impl FtpServer {
         bus: &EventBus,
         rt: &tokio::runtime::Handle,
     ) -> Result<Self> {
+        cfg.validate()?;
+        if cfg.server.tls_enabled
+            && (cfg.server.tls_cert.trim().is_empty() || cfg.server.tls_key.trim().is_empty())
+        {
+            bail!("启用 FTPS 需要证书和私钥");
+        }
         let root = common_root(&cfg.shares)?;
         let accounts = build_accounts(cfg, &root);
 
@@ -131,6 +137,12 @@ impl FtpServer {
 
         if let Some((start, end)) = cfg.server.passive_port_range() {
             builder = builder.passive_ports(start..=end);
+        }
+
+        if cfg.server.tls_enabled {
+            builder = builder
+                .ftps(&cfg.server.tls_cert, &cfg.server.tls_key)
+                .ftps_required(true, true);
         }
 
         let server = builder.build().context("构建 FTP 服务端失败")?;

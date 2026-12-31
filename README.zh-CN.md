@@ -33,7 +33,7 @@ FTP Studio 让你不用手写配置文件，就能把本机的一个共享目录
 
 ### Windows 启动脚本
 
-- **`start.bat`** — 从源码启动的推荐方式。它会寻找项目内的 `.venv` 或已装好 `fastapi`、`uvicorn`、`pyftpdlib`、`webview` 的系统 Python 3.11 / 3.12 / 3.13；都找不到时尝试向 Python 3.11 执行 `pip install -r requirements.txt`。随后运行 `python -m ftp_studio.main`，弹出名为「FTP Studio」的桌面窗口，关闭窗口即退出。
+- **`start.bat`** — 从源码启动的推荐方式。它会寻找项目内的 `.venv` 或已装好 `fastapi`、`uvicorn`、`pyftpdlib`、`pyOpenSSL`、`webview` 的系统 Python 3.11 / 3.12 / 3.13；都找不到时尝试向 Python 3.11 执行 `pip install -r requirements.txt`。随后运行 `python -m ftp_studio.main`，弹出名为「FTP Studio」的桌面窗口，关闭窗口即退出。
 - **`FTP Studio.bat`** — 直接启动与脚本同目录的打包版 `ftp-studio.exe`。**`FTP Studio (管理员).bat`** 通过 UAC 提权做同样的事，适合需要绑定 21 等特权端口时使用。这两个脚本依赖已构建好的可执行文件，不会从 Python 源码构建。
 
 ### 命令行方式
@@ -74,6 +74,20 @@ FTP 服务默认绑定 `0.0.0.0:21`。客户端必须填这台电脑的局域网
 - FTP 端口：`server.port`，默认 `21`。
 - 被动端口段：`server.passive_ports`，例如 `50000-50100`。
 - 管理界面：`127.0.0.1`，从 `8765` 起的第一个空闲端口，每次启动自动选择。
+
+## 从备份恢复
+
+在 1.x 设置中下载备份，或点击「从备份恢复」选择 JSON。先核对监听地址、端口、账号和共享目录数量。
+如果预览期间有人编辑了文件，重新加载后再核对。确认时，程序会在当前配置旁保留
+`*.before-restore-*.json`，再次选择这份文件即可撤销恢复。备份可能含账号验证信息和远程站点配置，
+请放在共享目录之外，避免提交到版本库。
+
+指定 `--config` 后，1.x 的读写、外部变动监听和备份都使用该路径。切换主题能保留正在进行的传输。
+恢复监听配置或访问权限可能中断连接。如果新监听启动失败，1.x 会恢复旧设置并尝试重新启动。
+Rust 桌面版保存前会再次核对磁盘配置，冲突时保留文件并显示错误。
+
+两个服务端均可启用显式 FTPS。将 `tls_enabled` 设为 `true`，在 `tls_cert` 和 `tls_key` 中填写
+PEM 证书和私钥路径。客户端需启用显式 TLS 和数据通道保护。证书或私钥缺失时，服务端将停止启动。
 
 ## 配置
 
@@ -132,7 +146,7 @@ ftp-studio/
 │   ├── api.py           # FastAPI 管理接口、SSE 推送、配置文件监听
 │   ├── config.py        # Pydantic 配置模型、权限位、PBKDF2 哈希、迁移
 │   └── web/             # index.html、app.js、style.css（无构建）
-├── rust/                # 2.x workspace：crates/core、crates/ui、app 与 vendored unftp-sbe-fs
+├── rust/                # 2.x workspace：crates/core、crates/ui、app 与 vendor/ (libunftp, unftp-sbe-fs)
 ├── docs/                # ARCHITECTURE.md（2.x 设计）、CAPABILITIES.md（调研）
 ├── start.bat            # Windows 下从源码启动 1.x
 ├── FTP Studio.bat       # 启动打包版 ftp-studio.exe（另有管理员版本）
@@ -142,9 +156,19 @@ ftp-studio/
 
 ## 开发
 
+在项目根目录的虚拟环境中执行以下回环测试。最后一条命令使用临时证书，由 Python 客户端验证 Rust 服务端的上传和下载。可查阅[本地依赖修改记录](rust/vendor/libunftp/LOCAL.md)。
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+cargo test --manifest-path rust/Cargo.toml --locked -p ftp-studio-core -- --test-threads=1
+cargo build --manifest-path rust/Cargo.toml --locked -p ftp-studio-core --example serve
+python tests/check_rust_ftps.py rust/target/debug/examples/serve.exe
+```
+
 1.x 的 Python 包在仓库中没有自动化测试；可用 `python -m ftp_studio.main --browser` 在普通浏览器标签页里调试界面。
 
-2.x workspace 需要 Rust 1.75 或更高版本（见 `rust/Cargo.toml`，edition 2021）：
+2.x workspace 需要 Rust 1.95 或更高版本（见 `rust/Cargo.toml`，edition 2021）：
 
 ```bash
 cd rust
@@ -152,7 +176,7 @@ cargo run -p ftp-studio     # 构建并启动 Slint 桌面应用
 cargo test                  # 集成测试：本地 FTP 服务端与客户端往返
 ```
 
-`rust/crates/core/tests/ftp_server.rs` 启动真实的 libunftp 服务端，用 suppaftp 完成登录、列目录、上传与下载；`client_roundtrip.rs` 用内置客户端对同一个服务端做往返测试。workspace 通过 `[patch.crates-io]` 把 `unftp-sbe-fs` 指向 `rust/vendor/` 中的本地副本，请保留该目录。
+`rust/crates/core/tests/ftp_server.rs` 启动真实的 libunftp 服务端，用 suppaftp 完成登录、列目录、上传与下载；`client_roundtrip.rs` 用内置客户端对同一个服务端做往返测试。workspace 通过 `[patch.crates-io]` 把 `libunftp` 和 `unftp-sbe-fs` 指向 `rust/vendor/` 中的本地副本，请保留该目录。
 
 ## 文档
 

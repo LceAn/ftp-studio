@@ -12,6 +12,9 @@ import json
 import os
 import secrets
 import sys
+import tempfile
+import threading
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Literal
 
@@ -93,7 +96,34 @@ class UISettings(BaseModel):
     app_engine: Literal["edge", "chrome", "auto", "pywebview"] = "edge"
 
 
+_replace_lock = threading.Lock()
+
+
+def replace_file(path: Path, data: bytes) -> None:
+    """同目录原子替换，失败时只清理本次调用自己的临时文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _replace_lock:
+        target = tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        )
+        tmp = Path(target.name)
+        try:
+            with target:
+                target.write(data)
+                target.flush()
+                os.fsync(target.fileno())
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+class ConfigError(ValueError):
+    """可直接显示给本机用户的校验问题，不含配置值。"""
+
+
 class AppConfig(BaseModel):
+    # 保留新版客户端附加的字段，设置接口只返回显式列出的项目。
+    model_config = {"extra": "allow"}
     version: int = 2
     server: ServerSettings = Field(default_factory=ServerSettings)
     ui: UISettings = Field(default_factory=UISettings)
@@ -108,22 +138,72 @@ class AppConfig(BaseModel):
             cfg.save(path)
             return cfg
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
         except Exception as exc:
             raise RuntimeError(f"配置文件 {path} 解析失败: {exc}") from exc
 
-        if data.get("version", 1) < 2:
-            data = _migrate_v1(data)
-        return cls.model_validate(data)
+        return cls.from_data(data)
+
+    @classmethod
+    def from_data(cls, data: dict[str, Any], *, backup: bool = False) -> "AppConfig":
+        if not isinstance(data, dict):
+            raise ConfigError("配置应为 JSON 对象")
+        version = data.get("version", 2 if "shares" in data else 1)
+        if type(version) is not int or version not in (1, 2):
+            raise ConfigError("不支持这个配置版本，请使用对应版本的客户端")
+        if backup and (not isinstance(data.get("users"), list) or
+                       (version == 2 and not isinstance(data.get("shares"), list))):
+            raise ConfigError("备份缺少账号或共享目录列表")
+        try:
+            if version == 1:
+                if "shares" in data:
+                    raise ConfigError("旧版配置与共享目录格式混用，请核对版本")
+                data = _migrate_v1(deepcopy(data))
+            # Rust 的原生界面不使用此字段，旧备份以空串占位。
+            ui = data.get("ui")
+            if isinstance(ui, dict) and ui.get("app_engine") == "":
+                data = {**data, "ui": {**ui, "app_engine": "edge"}}
+            config = cls.model_validate(data)
+        except ConfigError:
+            raise
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ConfigError("配置字段无效，请核对端口、主题、目录和权限") from exc
+        config.check_consistency()
+        return config
+
+    def check_consistency(self) -> None:
+        if any(not u.id.strip() or not u.username.strip() for u in self.users):
+            raise ConfigError("账号编号和用户名不能为空")
+        ids = {u.id for u in self.users}
+        if len(ids) != len(self.users) or len({u.username for u in self.users}) != len(self.users):
+            raise ConfigError("账号编号或用户名重复")
+        if len({s.id for s in self.shares}) != len(self.shares):
+            raise ConfigError("共享目录编号重复")
+        for share in self.shares:
+            if not share.id.strip() or not share.name.strip() or not share.path.strip():
+                raise ConfigError("共享目录的编号、名称和路径不能为空")
+            assigned = {g.user_id for g in share.grants}
+            if not assigned.issubset(ids):
+                raise ConfigError("共享目录引用了不存在的账号")
+            if len(assigned) != len(share.grants):
+                raise ConfigError("同一共享目录不能重复授权给同一账号")
+        names = [a["ftp_username"] for a in self.ftp_accounts()]
+        if len(names) != len(set(names)):
+            raise ConfigError("自动生成的 FTP 登录名重复，请调整用户名或授权")
+        ports = self.server.passive_ports.strip()
+        if ports:
+            pair = ports.split("-")
+            if len(pair) != 2 or not all(v.isascii() and v.isdigit() and len(v) <= 5 for v in pair):
+                raise ConfigError("被动端口段格式应为起始端口-结束端口")
+            if not 1 <= int(pair[0]) <= int(pair[1]) <= 65535:
+                raise ConfigError("被动端口段应在 1 到 65535 之间，起点不得大于终点")
+
+    def serialized(self) -> bytes:
+        return json.dumps(self.model_dump(mode="json"), ensure_ascii=False, indent=2).encode("utf-8")
 
     def save(self, path: Path = CONFIG_PATH) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(
-            json.dumps(self.model_dump(mode="json"), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        os.replace(tmp, path)
+        self.check_consistency()
+        replace_file(path, self.serialized())
 
     # --- 便捷查询 ---
     def user(self, user_id: str) -> User | None:
@@ -139,18 +219,14 @@ class AppConfig(BaseModel):
         第一个 share 用原用户名，后续用 username_2 / username_3 …
         这样老账号名保持不变，新增目录不影响已有登录方式。
         """
-        user_share_count: dict[str, int] = {}
-        for share in self.shares:
-            for grant in share.grants:
-                user_share_count[grant.user_id] = user_share_count.get(grant.user_id, 0) + 1
-
+        users = {u.id: u for u in self.users}
         seen: dict[str, int] = {}
         accounts: list[dict[str, Any]] = []
         for share in self.shares:
             if not share.enabled:
                 continue
             for grant in share.grants:
-                user = self.user(grant.user_id)
+                user = users.get(grant.user_id)
                 if not user or user.disabled:
                     continue
                 idx = seen.get(user.id, 0) + 1

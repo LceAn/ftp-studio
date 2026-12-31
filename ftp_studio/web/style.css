@@ -310,3 +310,45 @@ tr:last-child td { border: 0; }
   .grid-2, .settings-grid { grid-template-columns: 1fr; }
   .sidebar { width: 190px; }
 }
+
+/* 恢复清单沿用设置面板的色彩，原生 dialog 管理焦点和 Escape。 */
+#restoreReview {
+  margin: auto; width: min(510px, 94vw); max-height: 92dvh; padding: 0; overflow: auto;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; box-shadow: var(--shadow);
+}
+#restoreReview::backdrop { background: rgb(3 8 16 / .73); backdrop-filter: blur(4px); }
+#restoreReview table { table-layout: fixed; }
+#restoreReview th, #restoreReview td { text-align: left; padding: 11px 9px; overflow-wrap: anywhere; }
+#restoreReview tbody th { color: var(--muted); font-weight: normal; border-bottom: 1px solid var(--line); }
+#restoreReview tbody tr:last-child th { border-bottom: 0; }
+#restoreReview tbody td { font-variant-numeric: tabular-nums; }
+#restoreReview .changed td:last-child { color: var(--accent); font-weight: 700; }
+.review-badge { font-size: 12px; color: var(--accent); }
+#restoreHint, #restoreError, .restore-result, .restore-file {
+  font-size: 13px; line-height: 1.65; color: var(--muted); overflow-wrap: anywhere;
+}
+#restoreError { color: var(--red); }
+#restoreError:empty { display: none; }
+.restore-file { color: var(--text); font-weight: 600; }
+#cfgPathFull { overflow-wrap: anywhere; }
+#restoreReview button:disabled { opacity: .6; cursor: default; }
+@media (max-width: 660px) {
+  .app { flex-direction: column; height: 100dvh; }
+  .main { min-height: 0; }
+  .sidebar { width: 100%; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .sidebar { flex-direction: row; align-items: center; gap: 8px; }
+  .sidebar .brand, .sidebar .status-mini { display: none; }
+  .sidebar-foot { border: 0; padding: 0; }
+  .btn-power { width: auto; white-space: nowrap; padding: 9px; }
+  .nav { flex-direction: row; min-width: 0; overflow-x: auto; }
+  .nav-item { width: auto; flex-shrink: 0; gap: 6px; padding: 10px; }
+  .nav-item .ico { display: none; }
+  .topbar { height: 56px; padding: 0 14px; }
+  .topbar p { display: none; }
+  .content { padding: 14px; }
+  .settings-grid, .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .form input, .form select { min-width: 0; }
+  #restoreReview .modal-body { padding: 15px; }
+  #restoreReview .modal-foot { flex-wrap: wrap; }
+}

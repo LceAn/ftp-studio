@@ -71,8 +71,11 @@ function applyTheme(theme) {
 }
 $('themeBtn').addEventListener('click', async () => {
   const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-  applyTheme(next);
-  try { await put('/api/settings', { ui: { theme: next } }); } catch (_) {}
+  try {
+    await put('/api/settings', { ui: { theme: next } });
+    applyTheme(next);
+    $('setTheme').value = next;
+  } catch (err) { toast(err.message, 'err'); }
 });
 
 /* ---------- 状态 ---------- */
@@ -85,7 +88,7 @@ function renderStatus(s) {
   $('statusPill').classList.toggle('on', on);
   $('statusText').textContent = on ? '运行中' : '未运行';
   $('heroState').textContent = on ? '运行中' : '已停止';
-  $('heroMeta').textContent = on ? `已服务 ${fmtUptime(s.uptime)} · ${s.connections} 个活动连接` : '点击左侧「启动服务」开始';
+  $('heroMeta').textContent = on ? `已服务 ${fmtUptime(s.uptime)} · ${s.connections} 个活动连接` : '点击「启动服务」开始';
   $('ringLabel').textContent = on ? 'ON' : 'OFF';
   $('ringFg').style.strokeDashoffset = on ? '0' : '327';
   $('powerBtn').classList.toggle('stop', on);
@@ -525,7 +528,10 @@ $('reloadCfgBtn').addEventListener('click', async () => {
 async function loadSettings() {
   try {
     const status = await api('/api/status').catch(() => ({}));
-    if (status.config_path) $('cfgPathFull').textContent = status.config_path;
+    if (status.config_path) {
+      $('cfgPathFull').textContent = status.config_path;
+      $('cfgPath').textContent = status.config_path.split(/[\\/]/).pop();
+    }
     settings = await api('/api/settings');
     _settings = settings;
     const s = settings.server;
@@ -545,14 +551,24 @@ async function loadSettings() {
   } catch (e) { toast(e.message, 'err'); }
 }
 $('saveSettings').addEventListener('click', async () => {
+  for (const field of document.querySelectorAll('#view-settings input[type=number]')) {
+    if (field.value === '' || !field.reportValidity()) {
+      field.focus();
+      return toast('请核对端口、连接数和超时时间', 'err');
+    }
+  }
+  if (!$('setHost').value.trim()) {
+    $('setHost').focus();
+    return toast('请填写监听地址', 'err');
+  }
   const payload = {
     server: {
-      host: $('setHost').value.trim() || '0.0.0.0',
-      port: parseInt($('setPort').value) || 21,
+      host: $('setHost').value.trim(),
+      port: $('setPort').valueAsNumber,
       passive_ports: $('setPassive').value.trim(),
-      max_connections: parseInt($('setMaxConn').value) || 0,
-      max_connections_per_ip: parseInt($('setMaxPerIp').value) || 0,
-      idle_timeout: parseInt($('setTimeout').value) || 300,
+      max_connections: $('setMaxConn').valueAsNumber,
+      max_connections_per_ip: $('setMaxPerIp').valueAsNumber,
+      idle_timeout: $('setTimeout').valueAsNumber,
       allow_anonymous: $('setAnon').checked,
       active_mode: $('setActive').checked,
       banner: $('setBanner').value.trim() || 'FTP Studio ready.',
@@ -560,30 +576,76 @@ $('saveSettings').addEventListener('click', async () => {
     ui: { theme: $('setTheme').value, auto_start: $('setAutoStart').checked },
   };
   try {
-    await put('/api/settings', payload);
+    const result = await put('/api/settings', payload);
     applyTheme(payload.ui.theme);
-    const st = await api('/api/status');
-    const ok = st.running;
-    toast(
-      ok
-        ? `已保存，服务已重启到端口 ${payload.server.port}`
-        : '已保存（服务当前未运行，启动时将使用新端口）',
-      'ok'
-    );
+    toast(result.restarted ? `已保存并重启，当前端口 ${payload.server.port}` : '设置已保存', 'ok');
     await loadSettings(); await loadStatus();
   } catch (e) { toast(e.message, 'err'); }
 });
 $('backupBtn').addEventListener('click', () => { window.location.href = '/api/backup'; });
-$('restoreInput').addEventListener('change', async (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
+const review = $('restoreReview');
+const choose = $('chooseRestore');
+const restore = $('restoreConfirm');
+let pending = null;
+let restoring = false;
+
+choose.addEventListener('click', () => $('restoreInput').click());
+review.addEventListener('cancel', event => { if (restoring) event.preventDefault(); });
+review.addEventListener('close', () => {
+  pending = null;
+  $('restoreDiff').replaceChildren();
+  choose.focus();
+});
+$('restoreCancel').addEventListener('click', () => review.close());
+
+$('restoreInput').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file || pending || choose.disabled) return;
+  choose.disabled = true;
   try {
-    const data = JSON.parse(await f.text());
-    await post('/api/restore', data);
+    const data = JSON.parse(await file.text());
+    const preview = await post('/api/restore/preview', data);
+    $('restoreFile').textContent = file.name;
+    const rows = [['账号', 'users'], ['共享目录', 'shares'], ['登录映射', 'accounts'], ['监听地址', 'host'], ['端口', 'port']];
+    $('restoreDiff').replaceChildren(...rows.map(([label, key]) => {
+      const row = document.createElement('tr');
+      const name = document.createElement('th');
+      name.scope = 'row';
+      name.textContent = label;
+      row.append(name);
+      for (const item of [preview.before, preview.after]) row.insertCell().textContent = item[key];
+      if (preview.before[key] !== preview.after[key]) row.className = 'changed';
+      return row;
+    }));
+    $('restoreHint').textContent = '确认后，原配置将备份到同一目录，账号、授权和设置将一起替换。' +
+      (preview.restart ? '运行中的服务会重启，当前传输将中断。' : '本次恢复无需重启服务。');
+    $('restoreError').textContent = '';
+    pending = { data, revision: preview.revision };
+    restore.disabled = false;
+    review.showModal();
+  } catch (err) {
+    pending = null;
+    toast(err instanceof SyntaxError ? '请使用有效的 JSON 备份' : err.message, 'err');
+  } finally { choose.disabled = false; }
+});
+
+restore.addEventListener('click', async () => {
+  if (!pending || restoring) return;
+  restoring = true;
+  restore.disabled = $('restoreCancel').disabled = true;
+  try {
+    const result = await post(`/api/restore?revision=${pending.revision}`, pending.data);
+    review.close();
+    $('restoreResult').textContent = `已恢复。原配置保存在同一目录的 ${result.backup}。`;
     toast('配置已恢复', 'ok');
-    await loadSettings(); await loadUsers(); await loadShares(); await loadStatus();
-  } catch (err) { toast('恢复失败: ' + err.message, 'err'); }
-  e.target.value = '';
+    await Promise.all([loadSettings(), loadUsers(), loadShares(), loadAccounts(), loadStatus()]);
+  } catch (err) {
+    $('restoreError').textContent = err.message;
+  } finally {
+    restoring = false;
+    $('restoreCancel').disabled = false;
+  }
 });
 
 /* ---------- 启动 ---------- */

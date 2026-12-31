@@ -46,7 +46,7 @@
           <div class="hero-main">
             <div class="hero-label">服务器状态</div>
             <div class="hero-value" id="heroState">已停止</div>
-            <div class="hero-meta" id="heroMeta">点击左侧「启动服务」开始</div>
+            <div class="hero-meta" id="heroMeta">点击「启动服务」开始</div>
           </div>
           <div class="hero-ring"><svg viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="52"/><circle class="ring-fg" id="ringFg" cx="60" cy="60" r="52"/></svg><div class="ring-label" id="ringLabel">OFF</div></div>
         </div>
@@ -155,8 +155,10 @@
               <div class="form-actions">
                 <button class="btn-primary" id="saveSettings">保存设置</button>
                 <button class="btn-ghost" id="backupBtn">下载配置备份</button>
-                <label class="btn-ghost file-btn">恢复配置<input id="restoreInput" type="file" accept=".json" hidden></label>
+                <button type="button" class="btn-ghost" id="chooseRestore">从备份恢复</button>
+                <input id="restoreInput" type="file" accept=".json,application/json" hidden>
               </div>
+              <p class="restore-result" id="restoreResult" role="status">备份含账号验证信息，请保存在可信位置。选择文件后可先预览。</p>
             </div>
           </div>
         </div>
@@ -164,6 +166,23 @@
     </div>
   </main>
 </div>
+
+<dialog id="restoreReview" aria-labelledby="restoreTitle" aria-describedby="restoreHint">
+  <div class="modal-head"><h3 id="restoreTitle">核对配置变更</h3><span class="review-badge">恢复预览</span></div>
+  <div class="modal-body">
+    <p class="restore-file" id="restoreFile"></p>
+    <table>
+      <thead><tr><th scope="col">项目</th><th scope="col">当前</th><th scope="col">恢复后</th></tr></thead>
+      <tbody id="restoreDiff"></tbody>
+    </table>
+    <p id="restoreHint"></p>
+    <p id="restoreError" role="alert"></p>
+  </div>
+  <div class="modal-foot">
+    <button type="button" id="restoreCancel" class="btn-ghost" autofocus>取消</button>
+    <button type="button" id="restoreConfirm" class="btn-primary">备份当前配置并恢复</button>
+  </div>
+</dialog>
 
 <!-- 账号编辑弹窗 -->
 <div class="modal" id="userModal">

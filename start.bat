@@ -7,7 +7,7 @@ set "PY="
 
 rem Prefer project-local venv
 if exist "%~dp0.venv\Scripts\python.exe" (
-    "%~dp0.venv\Scripts\python.exe" -c "import fastapi,uvicorn,pyftpdlib,webview" >nul 2>&1
+    "%~dp0.venv\Scripts\python.exe" -c "import fastapi,uvicorn,pyftpdlib,webview,OpenSSL" >nul 2>&1
     if not errorlevel 1 set "PY=%~dp0.venv\Scripts\python.exe"
 )
 
@@ -22,7 +22,7 @@ if not defined PY (
         "C:\Python313\python.exe"
     ) do (
         if exist %%P (
-            %%P -c "import fastapi,uvicorn,pyftpdlib,webview" >nul 2>&1
+            %%P -c "import fastapi,uvicorn,pyftpdlib,webview,OpenSSL" >nul 2>&1
             if not errorlevel 1 set "PY=%%~P"
         )
     )
@@ -30,11 +30,11 @@ if not defined PY (
 
 rem Fall back to PATH
 if not defined PY (
-    python -c "import fastapi,uvicorn,pyftpdlib,webview" >nul 2>&1
+    python -c "import fastapi,uvicorn,pyftpdlib,webview,OpenSSL" >nul 2>&1
     if not errorlevel 1 set "PY=python"
 )
 if not defined PY (
-    py -3 -c "import fastapi,uvicorn,pyftpdlib,webview" >nul 2>&1
+    py -3 -c "import fastapi,uvicorn,pyftpdlib,webview,OpenSSL" >nul 2>&1
     if not errorlevel 1 set "PY=py -3"
 )
 

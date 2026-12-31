@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-import ssl
 import threading
 import time
 from collections import defaultdict, deque
@@ -17,6 +16,7 @@ from typing import Any, Callable
 
 from pyftpdlib.authorizers import AuthenticationFailed, DummyAuthorizer
 from pyftpdlib.handlers import DTPHandler, FTPHandler
+from pyftpdlib.ioloop import IOLoop
 from pyftpdlib.servers import FTPServer
 
 from .config import AppConfig, User, verify_password
@@ -209,6 +209,9 @@ class StudioHandler(FTPHandler):
     def on_incomplete_file_received(self, file: str) -> None:
         self.manager.on_transfer(self, "upload_incomplete", file)
 
+    def on_incomplete_file_sent(self, file: str) -> None:
+        self.manager.on_transfer(self, "download_incomplete", file)
+
     def on_cmd(self, cmd: str, arg: str) -> None:
         self.manager.on_command(self, cmd, arg)
 
@@ -312,21 +315,39 @@ class FTPManager:
 
         if not cfg.active_mode:
             def deny_port(self, line: str) -> None:
-                self.respond("500 PORT/EPRT 已被服务器禁用")
+                self.respond("502 Active mode disabled.")
 
-            handler.handle_PORT = deny_port
-            handler.handle_EPRT = deny_port
+            handler.ftp_PORT = deny_port
+            handler.ftp_EPRT = deny_port
 
-        if cfg.tls_enabled and cfg.tls_cert and cfg.tls_key:
-            import os
+        if cfg.tls_enabled:
+            if not (cfg.tls_cert and cfg.tls_key):
+                raise ValueError("启用 FTPS 需要证书和私钥")
+            try:
+                from pyftpdlib.handlers import TLS_FTPHandler
+                from OpenSSL import SSL
+            except ImportError as exc:
+                raise RuntimeError("FTPS 需要 pyOpenSSL，请更新 requirements.txt 中的依赖") from exc
 
-            if os.path.exists(cfg.tls_cert) and os.path.exists(cfg.tls_key):
-                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                ctx.load_cert_chain(cfg.tls_cert, cfg.tls_key)
-                handler.ssl_context = ctx
-                handler.auth_protected("/")
-            else:
-                self.bus.publish("warning", message="TLS 证书/密钥路径不存在，已跳过 FTPS")
+            # 保留 Studio 事件钩子，控制和数据通道均由库的 TLS 实现接管。
+            class SecureTransfer(TLS_FTPHandler.dtp_handler, StudioDTP):
+                pass
+
+            class SecureHandler(handler, TLS_FTPHandler):
+                dtp_handler = SecureTransfer
+                certfile = cfg.tls_cert
+                keyfile = cfg.tls_key
+                tls_control_required = True
+                tls_data_required = True
+
+            try:
+                context = SecureHandler.get_ssl_context()
+                context.check_privatekey()
+                context.set_min_proto_version(SSL.TLS1_2_VERSION)
+            except Exception as exc:
+                raise ValueError("FTPS 证书或私钥未能加载，请检查文件和配对关系") from exc
+            handler = SecureHandler
+            self._handler_cls = handler
 
         handler.manager = self
 
@@ -335,28 +356,50 @@ class FTPManager:
             return
         cfg = self.cfg.server
         self._setup_handler()
+        loop = IOLoop.factory()
         try:
-            self.server = FTPServer((cfg.host, cfg.port), self._handler_cls)
-        except OSError as exc:
-            self.server = None
+            server = FTPServer((cfg.host, cfg.port), self._handler_cls, ioloop=loop)
+        except Exception as exc:
+            loop.close()
             self.bus.publish("error", message=f"启动失败: {exc}")
             raise
-        self.server.max_connections = cfg.max_connections or 0
-        self.server.max_connections_per_ip = cfg.max_connections_per_ip or 0
+        server.max_cons = cfg.max_connections
+        server.max_cons_per_ip = cfg.max_connections_per_ip
+        stop = threading.Event()
+
+        def serve() -> None:
+            try:
+                while not stop.is_set():
+                    loop.loop(timeout=0.2, blocking=False)
+            finally:
+                server.close_all()
+                if self.server is server:
+                    self.server = None
+
+        self.server = server
+        self._stop = stop
+        self._thread = threading.Thread(target=serve, daemon=True, name="ftp-server")
+        try:
+            self._thread.start()
+        except Exception:
+            self.server = None
+            server.close_all()
+            raise
         self.stats["started_at"] = time.time()
-        self._thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="ftp-server")
-        self._thread.start()
         self.bus.publish("server", state="running", message=f"FTP 服务已启动 {cfg.host}:{cfg.port}")
 
     def stop(self) -> None:
         if not self.running:
             return
-        server = self.server
-        self.server = None
-        try:
-            server.close_all()
-        except Exception:
-            pass
+        # 由轮询线程释放套接字，避免快速重启时旧循环接手新监听器。
+        self._stop.set()
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=5)
+            if self._thread.is_alive():
+                raise RuntimeError("FTP 服务仍在停止，请稍后重试")
+        self._thread = None
+        self._transfers.clear()
+        self._connections.clear()
         self.bus.publish("server", state="stopped", message="FTP 服务已停止")
         self.stats["started_at"] = None
 
@@ -387,6 +430,8 @@ class FTPManager:
         ip = handler.remote_ip
         if self.is_banned(ip):
             self.bus.publish("security", ip=ip, message=f"已封禁 IP {ip} 尝试连接")
+            handler.respond("421 Too many failed logins.")
+            handler.close_when_done()
             return
         self._connections[id(handler)] = {
             "id": id(handler),
@@ -405,7 +450,8 @@ class FTPManager:
         info = self._connections.get(id(handler))
         if info is not None:
             info["user"] = username
-        self._failures.pop(handler.remote_ip, None)
+        if ok:
+            self._failures.pop(handler.remote_ip, None)
         self.bus.publish("login" if ok else "login_failed", user=username, ip=handler.remote_ip, ok=ok)
         if not ok:
             self._record_failure(handler.remote_ip)
@@ -496,7 +542,7 @@ class FTPManager:
         if kind == "upload":
             self.stats["bytes_in"] += size
             self.stats["files_in"] += 1
-        else:
+        elif kind == "download":
             self.stats["bytes_out"] += size
             self.stats["files_out"] += 1
         self.bus.publish("transfer", kind=kind, file=file, ip=handler.remote_ip, size=size)
@@ -515,10 +561,11 @@ class FTPManager:
                 **c,
                 "duration": round(now - c["connected_at"], 1),
             }
-            for c in self._connections.values()
+            for c in list(self._connections.values())
         ]
 
     def snapshot(self) -> dict[str, Any]:
+        active_bans = {ip: ts for ip, ts in self._banned.copy().items() if ts > time.time()}
         uptime = None
         if self.stats["started_at"]:
             uptime = round(time.time() - self.stats["started_at"], 1)
@@ -527,10 +574,9 @@ class FTPManager:
             "uptime": uptime,
             "connections": len(self._connections),
             "transfers": list(self._transfers.values()),
-            "stats": {**self.stats, "banned_ips": len(self._banned)},
+            "stats": {**self.stats, "banned_ips": len(active_bans)},
             "banned": [
                 {"ip": ip, "until": datetime.fromtimestamp(ts).strftime("%H:%M:%S")}
-                for ip, ts in self._banned.items()
-                if ts > time.time()
+                for ip, ts in active_bans.items()
             ],
         }

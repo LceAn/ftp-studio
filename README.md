@@ -33,7 +33,7 @@ The 2.x design notes live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); backg
 
 ### Windows launchers
 
-- **`start.bat`** — recommended from source. It looks for a project `.venv` or a system Python 3.11 / 3.12 / 3.13 that already has `fastapi`, `uvicorn`, `pyftpdlib` and `webview`; if none is found it tries to `pip install -r requirements.txt` into Python 3.11. It then runs `python -m ftp_studio.main` and a desktop window named "FTP Studio" appears. Close that window to quit.
+- **`start.bat`** — recommended from source. It looks for a project `.venv` or a system Python 3.11 / 3.12 / 3.13 that already has `fastapi`, `uvicorn`, `pyftpdlib`, `pyOpenSSL` and `webview`; if none is found it tries to `pip install -r requirements.txt` into Python 3.11. It then runs `python -m ftp_studio.main` and a desktop window named "FTP Studio" appears. Close that window to quit.
 - **`FTP Studio.bat`** — starts a packaged `ftp-studio.exe` placed next to the script. **`FTP Studio (管理员).bat`** does the same through a UAC elevation prompt, useful when binding privileged ports such as 21. These two scripts assume a built/packaged executable; they do not build one from the Python source.
 
 ### From the command line
@@ -74,6 +74,25 @@ The FTP service binds `0.0.0.0` on port 21 by default. Clients must use this com
 - FTP port: `server.port`, default `21`.
 - Passive range: `server.passive_ports`, e.g. `50000-50100`.
 - Management UI: `127.0.0.1`, first free port from `8765`; chosen automatically at each launch.
+
+## Recover a configuration
+
+In the 1.x settings, download a backup or choose a JSON file to restore. Check the
+old and new listener, account and share counts before confirming. If someone edits
+the file while the preview is open, reload and review it again. Confirming writes
+a timestamped `*.before-restore-*.json` next to the selected configuration. Use this
+file to undo the restore. Keep backups outside shared folders and source control.
+They can contain authentication data and remote profiles.
+
+The 1.x API, file watcher and backup all use the path supplied by `--config`.
+Changing the theme leaves active transfers alone. Restoring server or access
+settings may interrupt sessions. If the new listener fails to start, 1.x restores
+the old settings and tries to reopen the original listener. The Rust desktop app
+checks the configuration again before replacing it and reports save conflicts.
+
+For explicit FTPS on either server set `tls_enabled` to `true` and supply PEM
+files in `tls_cert` and `tls_key`. Select explicit TLS and protected data transfers
+in the client. Missing credentials stop FTPS startup.
 
 ## Configuration
 
@@ -132,7 +151,7 @@ ftp-studio/
 │   ├── api.py           # FastAPI management API, SSE stream, config watcher
 │   ├── config.py        # Pydantic config models, permissions, PBKDF2 hashing, migration
 │   └── web/             # index.html, app.js, style.css (no build step)
-├── rust/                # 2.x workspace: crates/core, crates/ui, app, vendored unftp-sbe-fs
+├── rust/                # 2.x workspace: crates/core, crates/ui, app, vendor/ (libunftp, unftp-sbe-fs)
 ├── docs/                # ARCHITECTURE.md (2.x design), CAPABILITIES.md (research)
 ├── start.bat            # Launch 1.x from source on Windows
 ├── FTP Studio.bat       # Launch packaged ftp-studio.exe (and elevated variant)
@@ -142,9 +161,19 @@ ftp-studio/
 
 ## Development
 
+From the repository root, use a virtual environment and run the loopback checks. The final command tests Rust uploads and downloads using Python and a short-lived local certificate. See the [library patch](rust/vendor/libunftp/LOCAL.md).
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+cargo test --manifest-path rust/Cargo.toml --locked -p ftp-studio-core -- --test-threads=1
+cargo build --manifest-path rust/Cargo.toml --locked -p ftp-studio-core --example serve
+python tests/check_rust_ftps.py rust/target/debug/examples/serve.exe
+```
+
 The 1.x package has no automated test suite in the repository; start it with `python -m ftp_studio.main --browser` to exercise the UI in a regular browser tab.
 
-The 2.x workspace requires Rust 1.75 or newer (`rust/Cargo.toml`, edition 2021):
+The 2.x workspace requires Rust 1.95 or newer (`rust/Cargo.toml`, edition 2021):
 
 ```bash
 cd rust
@@ -152,7 +181,7 @@ cargo run -p ftp-studio     # build and launch the Slint desktop app
 cargo test                  # integration tests: local FTP server and client round-trip
 ```
 
-`rust/crates/core/tests/ftp_server.rs` starts a real libunftp server and drives login, listing, upload and download with suppaftp; `client_roundtrip.rs` exercises the built-in client against that same server. The workspace pins `unftp-sbe-fs` to the local copy in `rust/vendor/` via `[patch.crates-io]`, so keep that directory in place.
+`rust/crates/core/tests/ftp_server.rs` starts a real libunftp server and drives login, listing, upload and download with suppaftp; `client_roundtrip.rs` exercises the built-in client against that same server. The workspace pins `libunftp` and `unftp-sbe-fs` to the local copy in `rust/vendor/` via `[patch.crates-io]`, so keep that directory in place.
 
 ## Documentation
 

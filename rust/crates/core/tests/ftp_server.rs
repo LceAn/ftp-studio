@@ -135,3 +135,15 @@ async fn server_rejects_unknown_user() {
 
     assert!(result, "未知用户应被拒绝");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tls_with_missing_material_must_not_start_plaintext() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cfg = build_config(&root.path().to_path_buf(), 22124);
+    cfg.server.tls_enabled = true;
+    cfg.server.tls_cert = root.path().join("missing.pem").to_string_lossy().into_owned();
+    cfg.server.tls_key = root.path().join("missing.key").to_string_lossy().into_owned();
+    let bus = EventBus::default();
+    let result = FtpServer::start(&cfg, &bus, &tokio::runtime::Handle::current());
+    assert!(result.is_err(), "FTPS setup must fail before accepting any client");
+}

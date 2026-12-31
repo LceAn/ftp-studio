@@ -58,14 +58,12 @@ struct GrantDraft {
 /// UI 与后台共享的状态。
 struct AppState {
     cfg: AppConfig,
+    committed: AppConfig,
     bus: EventBus,
     rt: tokio::runtime::Handle,
     server: Option<FtpServer>,
     running: bool,
     endpoint: String,
-    connections: i32,
-    bytes_out: u64,
-    bytes_in: u64,
     started_at: Option<Instant>,
     last_error: Option<String>,
     /// 每台远程服务器的连接状态：(文案, 是否成功)
@@ -88,6 +86,23 @@ struct AppState {
 }
 
 impl AppState {
+    /// 只有写入成功才更新上一次保存的快照和界面列表。
+    fn persist(&mut self, path: &std::path::Path) -> bool {
+        match self.cfg.save_if_unchanged(path, &self.committed) {
+            Ok(()) => {
+                self.committed = self.cfg.clone();
+                true
+            }
+            Err(error) => {
+                self.cfg = self.committed.clone();
+                let message = format!("配置未保存: {error}");
+                self.last_error = Some(message.clone());
+                self.bus.log(LogLevel::Error, message);
+                false
+            }
+        }
+    }
+
     fn uptime_secs(&self) -> u64 {
         self.started_at
             .map(|t| t.elapsed().as_secs())
@@ -285,18 +300,17 @@ fn main() -> Result<()> {
     let rt_handle = rt.handle().clone();
 
     let bus = EventBus::default();
+    let mut rx = bus.subscribe();
     let endpoint = format!("{}:{}", cfg.server.host, cfg.server.port);
 
     let state = Arc::new(Mutex::new(AppState {
+        committed: cfg.clone(),
         cfg,
         bus: bus.clone(),
         rt: rt_handle.clone(),
         server: None,
         running: false,
         endpoint: endpoint.clone(),
-        connections: 0,
-        bytes_out: 0,
-        bytes_in: 0,
         started_at: None,
         last_error: None,
         profile_status: Vec::new(),
@@ -463,12 +477,14 @@ fn main() -> Result<()> {
     }
 
     /// 配置变更后：保存并重启服务端（如果正在运行）。
-    fn apply_config_change(state: &Arc<Mutex<AppState>>, path: &std::path::Path) {
+    fn apply_config_change(state: &Arc<Mutex<AppState>>, path: &std::path::Path) -> bool {
         let mut s = match state.lock() {
             Ok(v) => v,
-            Err(_) => return,
+            Err(_) => return false,
         };
-        let _ = s.cfg.save(path);
+        if !s.persist(path) {
+            return false;
+        }
         s.endpoint = format!("{}:{}", s.cfg.server.host, s.cfg.server.port);
         if s.running {
             if let Some(mut srv) = s.server.take() {
@@ -492,6 +508,7 @@ fn main() -> Result<()> {
                 }
             }
         }
+        true
     }
 
     let initial_users = {
@@ -571,10 +588,12 @@ fn main() -> Result<()> {
                 return;
             }
             s.cfg.profiles.remove(idx);
+            if !s.persist(&path_rm) {
+                return;
+            }
             if idx < s.profile_status.len() {
                 s.profile_status.remove(idx);
             }
-            let _ = s.cfg.save(&path_rm);
             if idx < model.row_count() {
                 model.remove(idx);
             }
@@ -639,8 +658,10 @@ fn main() -> Result<()> {
                 Err(_) => return,
             };
             s.cfg.profiles.push(profile.clone());
+            if !s.persist(&path_add) {
+                return;
+            }
             s.profile_status.push(("未连接".into(), false));
-            let _ = s.cfg.save(&path_add);
             model.push(ServerItem {
                 id: profile.id.clone().into(),
                 name: profile.name.clone().into(),
@@ -718,8 +739,9 @@ fn main() -> Result<()> {
                 }
                 u.id
             };
-            tracing::info!("removed user {removed_id}");
-            apply_config_change(&state, &path);
+            if apply_config_change(&state, &path) {
+                tracing::info!("removed user {removed_id}");
+            }
             refresh_models(&state, &um, &sm);
         });
     }
@@ -868,7 +890,9 @@ fn main() -> Result<()> {
                 }
             }
 
-            apply_config_change(&state, &path);
+            if !apply_config_change(&state, &path) {
+                return;
+            }
             refresh_models(&state, &um, &sm);
             w.set_show_input_dialog(false);
         });
@@ -919,7 +943,9 @@ fn main() -> Result<()> {
                 };
             }
 
-            apply_config_change(&state, &path);
+            if !apply_config_change(&state, &path) {
+                return;
+            }
             let endpoint = state
                 .lock()
                 .map(|s| s.endpoint.clone())
@@ -1072,7 +1098,9 @@ fn main() -> Result<()> {
                         .collect();
                 }
             }
-            apply_config_change(&state, &path);
+            if !apply_config_change(&state, &path) {
+                return;
+            }
             refresh_models(&state, &um, &sm);
             if let Some(w) = weak.upgrade() {
                 w.set_show_grant_dialog(false);
@@ -1496,9 +1524,13 @@ fn main() -> Result<()> {
     // 事件总线 → 状态（后台线程）
     {
         let state = state.clone();
-        let mut rx = bus.subscribe();
         std::thread::spawn(move || {
-            while let Ok(event) = rx.blocking_recv() {
+            loop {
+                let event = match rx.blocking_recv() {
+                    Ok(event) => event,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
                 let mut s = match state.lock() {
                     Ok(v) => v,
                     Err(_) => break,
@@ -1515,17 +1547,7 @@ fn main() -> Result<()> {
                             s.last_error = Some(e);
                         }
                     },
-                    AppEvent::Connect { .. } | AppEvent::Login { ok: true, .. } => {
-                        s.connections += 1;
-                    }
-                    AppEvent::Disconnect { .. } | AppEvent::Logout { .. } => {
-                        s.connections = (s.connections - 1).max(0);
-                    }
                     AppEvent::TransferCompleted { direction, bytes, file, user } => {
-                        match direction {
-                            ftp_studio_core::events::Direction::Upload => s.bytes_in += bytes,
-                            ftp_studio_core::events::Direction::Download => s.bytes_out += bytes,
-                        }
                         let arrow = match direction {
                             ftp_studio_core::events::Direction::Upload => "上传",
                             ftp_studio_core::events::Direction::Download => "下载",
@@ -1536,7 +1558,6 @@ fn main() -> Result<()> {
                         );
                     }
                     AppEvent::Login { user, ok: true, .. } => {
-                        s.connections += 1;
                         push_log(&mut s, format!("登录 {user}"));
                     }
                     AppEvent::Logout { user } => {
@@ -1545,12 +1566,6 @@ fn main() -> Result<()> {
                     AppEvent::Log { message, .. } => {
                         push_log(&mut s, message);
                     }
-                    AppEvent::TransferProgress(p) => match p.direction {
-                        ftp_studio_core::events::Direction::Upload => s.bytes_in += p.transferred,
-                        ftp_studio_core::events::Direction::Download => {
-                            s.bytes_out += p.transferred
-                        }
-                    },
                     _ => {}
                 }
             }
@@ -1576,9 +1591,10 @@ fn main() -> Result<()> {
                 w.set_server_running(s.running);
                 w.set_server_endpoint(s.endpoint.clone().into());
                 w.set_server_error(s.last_error.clone().unwrap_or_default().into());
-                w.set_connections(s.connections);
-                w.set_bytes_out(fmt_bytes(s.bytes_out).into());
-                w.set_bytes_in(fmt_bytes(s.bytes_in).into());
+                let totals = s.bus.totals();
+                w.set_connections(totals.connections);
+                w.set_bytes_out(fmt_bytes(totals.bytes_out).into());
+                w.set_bytes_in(fmt_bytes(totals.bytes_in).into());
                 w.set_uptime(fmt_uptime(s.uptime_secs()).into());
                 // 文件管理器：字符串/选中状态直接同步
                 w.set_fs_local_path(s.fs_local_path.clone().into());
